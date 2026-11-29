@@ -22,11 +22,14 @@ pub struct GithubRepoSummary {
 pub async fn get_last_pipelines() -> Result<Value, String> {
     let repositories = vec![
         "Kusanagi",
-        "helmscharts",
+        "Amaraki",
+        "Iris",
         "Pylos",
+        "Mnemosyne",
+        "jo3",
+        "helmscharts",
         "Thoth",
         "Keryx",
-        "Mnemosyne",
     ];
     let client = Client::builder()
         .user_agent("Kusanagi-Dashboard/0.3.0")

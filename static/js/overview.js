@@ -934,11 +934,14 @@ const OverviewDashboard = {
         };
 
         listEl.innerHTML = renderRepoLine('Kusanagi', 'kusanagi') +
-                           renderRepoLine('helmscharts', 'helmscharts') +
+                           renderRepoLine('Amaraki', 'amaraki') +
+                           renderRepoLine('Iris', 'iris') +
                            renderRepoLine('Pylos', 'pylos') +
+                           renderRepoLine('Mnemosyne', 'mnemosyne') +
+                           renderRepoLine('jo3', 'jo3') +
+                           renderRepoLine('helmscharts', 'helmscharts') +
                            renderRepoLine('Thoth', 'thoth') +
-                           renderRepoLine('Keryx', 'keryx') +
-                           renderRepoLine('Mnemosyne', 'mnemosyne');
+                           renderRepoLine('Keryx', 'keryx');
     },
 
 };
