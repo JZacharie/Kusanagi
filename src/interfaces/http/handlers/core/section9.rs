@@ -6,7 +6,8 @@
 use axum::{extract::State, response::IntoResponse, Json};
 
 use crate::domain::services::section9_service::{
-    get_agent_briefing, get_section9_status, DEFAULT_AMARAKI_URL, DEFAULT_MNEMOSYNE_URL,
+    get_agent_briefing, get_gpu_recommendation, get_section9_status, DEFAULT_AMARAKI_URL,
+    DEFAULT_MNEMOSYNE_URL,
 };
 use crate::state::AppState;
 
@@ -22,6 +23,20 @@ use crate::state::AppState;
 pub async fn agent_briefing_handler(State(state): State<AppState>) -> impl IntoResponse {
     let briefing = get_agent_briefing(&state).await;
     Json(briefing)
+}
+
+/// GPU model evolution recommendation endpoint (`GET /api/k8s/gpu/recommendation`, Issue #184)
+#[utoipa::path(
+    get,
+    path = "/api/k8s/gpu/recommendation",
+    responses(
+        (status = 200, description = "GPU utilization & recommendation for Pylos model loading")
+    ),
+    tag = "section9"
+)]
+pub async fn gpu_recommendation_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let rec = get_gpu_recommendation(&state).await;
+    Json(rec)
 }
 
 /// Section 9 dashboard proxy endpoint (`GET /api/section9/status`)

@@ -88,6 +88,23 @@ pub struct BriefingResponse {
     pub gpu: GpuBriefing,
     pub alerts: Vec<Value>,
     pub pods: PodsBriefing,
+    #[serde(default)]
+    pub mqtt_section9_events: Vec<Value>,
+    #[serde(default)]
+    pub home_assistant: Option<Value>,
+}
+
+/// GPU recommendation response for `GET /api/k8s/gpu/recommendation` (Issue #184).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GpuRecommendationResponse {
+    pub timestamp: String,
+    pub action: String,
+    pub reason: String,
+    pub free_vram_gb: f64,
+    pub total_vram_gb: f64,
+    pub avg_utilization_pct: f64,
+    pub max_temperature_c: f64,
+    pub nodes_count: usize,
 }
 
 /// Section 9 dashboard status response for `GET /api/section9/status`.
@@ -249,7 +266,7 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
         }
     }
 
-    let (argocd_res, trivy_res, gpu, alerts_res, pods_res) = tokio::join!(
+    let (argocd_res, trivy_res, gpu, alerts_res, pods_res, ha_res) = tokio::join!(
         argocd_service::get_argocd_status(&state.http_client, &state.argocd_cache, false),
         trivy_service::get_vulnerabilities(&state.k8s_cache),
         collect_gpu_briefing(state),
@@ -257,6 +274,7 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
             .alerts_use_case
             .execute(GetAlertsInput { force_refresh: false }),
         state.kubernetes_repository.get_pods_status(false),
+        state.ha_use_case.get_devices(),
     );
 
     let argocd = match argocd_res {
@@ -318,6 +336,21 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
         }
     };
 
+    let mqtt_section9_events: Vec<Value> = state
+        .mqtt_state
+        .get_section9_events(20)
+        .into_iter()
+        .filter_map(|m| serde_json::to_value(m).ok())
+        .collect();
+
+    let home_assistant = match ha_res {
+        Ok(ha) => serde_json::to_value(ha).ok(),
+        Err(e) => {
+            tracing::debug!("Briefing: Home Assistant unavailable: {}", e);
+            None
+        }
+    };
+
     let briefing = BriefingResponse {
         timestamp: chrono::Utc::now().to_rfc3339(),
         argocd,
@@ -325,6 +358,8 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
         gpu,
         alerts,
         pods,
+        mqtt_section9_events,
+        home_assistant,
     };
 
     {
@@ -506,4 +541,145 @@ fn extract_list(val: &Value, candidate_keys: &[&str]) -> Vec<Value> {
         }
     }
     Vec::new()
+}
+
+
+/// Evaluate GPU recommendation for Pylos model evolution (Issue #184).
+pub fn evaluate_gpu_recommendation(
+    gpu: &GpuBriefing,
+    min_free_vram_gb: f64,
+    max_unload_util_pct: f64,
+    high_temp_c: f64,
+) -> GpuRecommendationResponse {
+    let free_vram_gb = ((gpu.total_vram_gb - gpu.used_vram_gb).max(0.0) * 100.0).round() / 100.0;
+    let nodes_count = gpu.nodes.len();
+
+    let mut sum_util = 0.0;
+    let mut max_temp = 0.0;
+    for node in &gpu.nodes {
+        let u = node
+            .get("utilization")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        let t = node
+            .get("temperature")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        sum_util += u;
+        if t > max_temp {
+            max_temp = t;
+        }
+    }
+    let avg_utilization_pct = if nodes_count > 0 {
+        ((sum_util / nodes_count as f64) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    let (action, reason) = if nodes_count == 0 {
+        (
+            "NO_GPU_TELEMETRY".to_string(),
+            "Aucun noeud GPU detecte via Prometheus/DCGM".to_string(),
+        )
+    } else if max_temp >= high_temp_c {
+        (
+            "SCALE_DOWN_THERMAL".to_string(),
+            format!(
+                "Temperature GPU critique ({:.1}C >= {:.1}C)",
+                max_temp, high_temp_c
+            ),
+        )
+    } else if free_vram_gb >= min_free_vram_gb && avg_utilization_pct < 75.0 {
+        (
+            "LOAD_MODEL".to_string(),
+            format!(
+                "{:.2} Go VRAM libre (>= {:.1} Go) et utilisation {:.1}%",
+                free_vram_gb, min_free_vram_gb, avg_utilization_pct
+            ),
+        )
+    } else if avg_utilization_pct <= max_unload_util_pct && gpu.used_vram_gb > 0.0 {
+        (
+            "UNLOAD_IDLE_MODEL".to_string(),
+            format!(
+                "Utilisation GPU faible ({:.1}% <= {:.1}%) avec {:.2} Go occupes",
+                avg_utilization_pct, max_unload_util_pct, gpu.used_vram_gb
+            ),
+        )
+    } else {
+        (
+            "KEEP".to_string(),
+            format!(
+                "Charge nominale ({:.1}% util, {:.2} Go VRAM libre)",
+                avg_utilization_pct, free_vram_gb
+            ),
+        )
+    };
+
+    GpuRecommendationResponse {
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        action,
+        reason,
+        free_vram_gb,
+        total_vram_gb: gpu.total_vram_gb,
+        avg_utilization_pct,
+        max_temperature_c: max_temp,
+        nodes_count,
+    }
+}
+
+/// Collect live GPU metrics and compute model evolution recommendation (`GET /api/k8s/gpu/recommendation`).
+pub async fn get_gpu_recommendation(state: &AppState) -> GpuRecommendationResponse {
+    let gpu = collect_gpu_briefing(state).await;
+    let min_free_vram_gb = std::env::var("GPU_LOAD_VRAM_MIN_GB")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(6.0);
+    let max_unload_util_pct = std::env::var("GPU_UNLOAD_UTIL_MAX")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(10.0);
+    let high_temp_c = std::env::var("GPU_HIGH_TEMP_C")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .unwrap_or(82.0);
+
+    evaluate_gpu_recommendation(&gpu, min_free_vram_gb, max_unload_util_pct, high_temp_c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_recommendation_load_model_when_vram_free() {
+        let gpu = GpuBriefing {
+            nodes: vec![json!({
+                "name": "vm169",
+                "utilization": 25.0,
+                "temperature": 58.0,
+                "memory_used_mb": 4096.0,
+                "memory_total_mb": 16384.0
+            })],
+            total_vram_gb: 16.0,
+            used_vram_gb: 4.0,
+        };
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        assert_eq!(rec.action, "LOAD_MODEL");
+        assert_eq!(rec.free_vram_gb, 12.0);
+    }
+
+    #[test]
+    fn gpu_recommendation_thermal_throttle() {
+        let gpu = GpuBriefing {
+            nodes: vec![json!({
+                "name": "vm169",
+                "utilization": 90.0,
+                "temperature": 86.0
+            })],
+            total_vram_gb: 16.0,
+            used_vram_gb: 14.0,
+        };
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        assert_eq!(rec.action, "SCALE_DOWN_THERMAL");
+    }
 }

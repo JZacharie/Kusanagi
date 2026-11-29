@@ -85,6 +85,19 @@ impl MqttState {
         self
     }
 
+    /// Return recent MQTT messages matching `section9/` topics (Issue #183).
+    pub fn get_section9_events(&self, limit: usize) -> Vec<MqttMessage> {
+        use crate::utils::MutexExt;
+        let inner = self.inner.lock_safe();
+        inner
+            .messages
+            .iter()
+            .filter(|m| m.topic.starts_with("section9/"))
+            .take(limit)
+            .cloned()
+            .collect()
+    }
+
     pub fn handle_message(&self, topic: String, payload: String) {
         use crate::utils::MutexExt;
 
@@ -232,6 +245,16 @@ pub fn start_mqtt_client(
             Ok(_) => info!("📡 MQTT: Subscribed to 'kitt' on {}", host),
             Err(e) => {
                 error!("❌ MQTT: Error subscribing to 'kitt': {:?}", e);
+            }
+        }
+
+        // Wave 3 (#183): Subscribe to Section 9 federated status & alert topics
+        for s9_topic in ["section9/+/status", "section9/+/alert"] {
+            match client.subscribe(s9_topic, QoS::AtMostOnce).await {
+                Ok(_) => info!("📡 MQTT: Subscribed to '{}' on {}", s9_topic, host),
+                Err(e) => {
+                    error!("❌ MQTT: Error subscribing to '{}': {:?}", s9_topic, e);
+                }
             }
         }
 
