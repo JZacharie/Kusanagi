@@ -1,0 +1,4 @@
+# Files repowise did not index: path, size, reason (tab-separated)
+metadata.json	2,560 KB	over the size limit for files without a parser
+static/images/no-poster.png	510 KB	over the size limit for files without a parser
+static/images/vision.png	2,623 KB	over the size limit for files without a parser

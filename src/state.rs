@@ -32,6 +32,7 @@ pub struct AppState {
         crate::interfaces::http::handlers::core::websocket::NotificationMessage,
     >,
     pub namespace: String,
+    pub briefing_cache: crate::domain::services::section9_service::BriefingCache,
 }
 
 impl AppState {
@@ -186,6 +187,7 @@ impl AppState {
             kubernetes_repository,
             ws_broadcast,
             namespace,
+            briefing_cache: crate::domain::services::section9_service::new_briefing_cache(),
         })
     }
 }

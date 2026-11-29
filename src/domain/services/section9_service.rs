@@ -1,0 +1,509 @@
+//! Section 9 — Amaraki & Mnemosyne Integration Service
+//!
+//! Handles:
+//! - Issue #181: Background registration & 5-minute heartbeat to Amaraki (`/api/agents/register`)
+//! - Issue #182: Unified agent briefing aggregation with 30s TTL cache (`GET /api/agent/briefing`)
+//! - Issue #185: Section 9 status proxy aggregating Amaraki agents & Mnemosyne decisions (`GET /api/section9/status`)
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::RwLock;
+
+use crate::application::use_cases::GetAlertsInput;
+use crate::domain::services::{argocd_service, trivy_service};
+use crate::interfaces::http::handlers::k8s::gpu_handlers::fetch_dcgm_metrics_by_node;
+use crate::state::AppState;
+
+/// Default Amaraki service URL inside the jo3 cluster.
+pub const DEFAULT_AMARAKI_URL: &str = "http://amaraki.amaraki.svc.cluster.local:80";
+/// Default Mnemosyne service URL inside the jo3 cluster.
+pub const DEFAULT_MNEMOSYNE_URL: &str = "http://mnemosyne.mnemosyne.svc.cluster.local:80";
+/// Default Kusanagi self URL advertised to Amaraki.
+pub const DEFAULT_KUSANAGI_SELF_URL: &str = "http://kusanagi.kusanagi.svc.cluster.local:8080";
+/// Heartbeat interval (5 minutes).
+pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(300);
+/// Briefing cache TTL (30 seconds).
+pub const BRIEFING_CACHE_TTL: Duration = Duration::from_secs(30);
+
+/// Cache type for the unified agent briefing.
+pub type BriefingCache = Arc<RwLock<Option<(Instant, BriefingResponse)>>>;
+
+/// Create a new empty briefing cache.
+pub fn new_briefing_cache() -> BriefingCache {
+    Arc::new(RwLock::new(None))
+}
+
+/// Payload sent to `POST {AMARAKI_URL}/api/agents/register`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AgentRegistrationPayload {
+    pub name: String,
+    pub url: String,
+    pub actor_type: String,
+    pub capabilities: Vec<String>,
+    pub sensitivity_level: String,
+    pub wave: String,
+}
+
+/// ArgoCD summary inside `BriefingResponse`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArgoCdBriefing {
+    pub apps_synced: u64,
+    pub apps_degraded: u64,
+    pub apps_progressing: u64,
+}
+
+/// Trivy vulnerability summary inside `BriefingResponse`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TrivyBriefing {
+    pub critical_vulns: u64,
+    pub high_vulns: u64,
+    pub images_scanned: u64,
+}
+
+/// GPU telemetry summary inside `BriefingResponse`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GpuBriefing {
+    pub nodes: Vec<Value>,
+    pub total_vram_gb: f64,
+    pub used_vram_gb: f64,
+}
+
+/// Pod counts summary inside `BriefingResponse`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PodsBriefing {
+    pub running: u64,
+    pub failed: u64,
+    pub pending: u64,
+}
+
+/// Unified briefing response for `GET /api/agent/briefing`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BriefingResponse {
+    pub timestamp: String,
+    pub argocd: ArgoCdBriefing,
+    pub trivy: TrivyBriefing,
+    pub gpu: GpuBriefing,
+    pub alerts: Vec<Value>,
+    pub pods: PodsBriefing,
+}
+
+/// Section 9 dashboard status response for `GET /api/section9/status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Section9StatusResponse {
+    pub timestamp: String,
+    pub amaraki_available: bool,
+    pub mnemosyne_available: bool,
+    pub agents: Vec<Value>,
+    pub active_jobs: Vec<Value>,
+    pub missions: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub errors: Vec<String>,
+}
+
+/// Build the canonical Kusanagi registration payload for Amaraki.
+pub fn build_registration_payload(self_url: &str) -> AgentRegistrationPayload {
+    AgentRegistrationPayload {
+        name: "kusanagi".to_string(),
+        url: self_url.to_string(),
+        actor_type: "sonde".to_string(),
+        capabilities: vec![
+            "argocd".to_string(),
+            "trivy".to_string(),
+            "gpu".to_string(),
+            "prometheus".to_string(),
+            "pods".to_string(),
+            "alerts".to_string(),
+        ],
+        sensitivity_level: "medium".to_string(),
+        wave: "2".to_string(),
+    }
+}
+
+/// Send a single registration request to Amaraki.
+pub async fn register_once(
+    client: &reqwest::Client,
+    amaraki_url: &str,
+    api_key: Option<&str>,
+    payload: &AgentRegistrationPayload,
+) -> Result<(), String> {
+    let endpoint = format!("{}/api/agents/register", amaraki_url.trim_end_matches('/'));
+    let mut req = client
+        .post(&endpoint)
+        .timeout(Duration::from_secs(10))
+        .json(payload);
+
+    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+        req = req.bearer_auth(key);
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Amaraki request error ({}): {}", endpoint, e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Amaraki returned HTTP {}: {}", status, body));
+    }
+
+    Ok(())
+}
+
+/// Attempt registration with exponential backoff on transient failures.
+/// Returns `true` if registration succeeded, `false` if all attempts failed.
+pub async fn register_with_retry(
+    client: &reqwest::Client,
+    amaraki_url: &str,
+    api_key: Option<&str>,
+    payload: &AgentRegistrationPayload,
+    max_attempts: u32,
+    initial_backoff: Duration,
+) -> bool {
+    let attempts = max_attempts.max(1);
+    let mut backoff = initial_backoff;
+
+    for attempt in 1..=attempts {
+        match register_once(client, amaraki_url, api_key, payload).await {
+            Ok(()) => {
+                tracing::info!(
+                    "✅ Registered Kusanagi sonde with Amaraki at {} (attempt {}/{})",
+                    amaraki_url,
+                    attempt,
+                    attempts
+                );
+                return true;
+            }
+            Err(err) => {
+                if attempt < attempts {
+                    tracing::warn!(
+                        "⚠️ Amaraki registration attempt {}/{} failed: {}. Retrying in {:?}",
+                        attempt,
+                        attempts,
+                        err,
+                        backoff
+                    );
+                    tokio::time::sleep(backoff).await;
+                    backoff = backoff.saturating_mul(2);
+                } else {
+                    tracing::warn!(
+                        "⚠️ Amaraki unavailable after {} attempts: {}. Will retry on next 5m heartbeat.",
+                        attempts,
+                        err
+                    );
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Spawn the background registration and 5-minute heartbeat task.
+pub fn start_amaraki_registration_task(client: Arc<reqwest::Client>) {
+    let amaraki_url =
+        std::env::var("AMARAKI_URL").unwrap_or_else(|_| DEFAULT_AMARAKI_URL.to_string());
+    let api_key = std::env::var("AMARAKI_API_KEY").ok();
+    let self_url = std::env::var("KUSANAGI_SELF_URL")
+        .unwrap_or_else(|_| DEFAULT_KUSANAGI_SELF_URL.to_string());
+
+    let payload = build_registration_payload(&self_url);
+
+    tokio::spawn(async move {
+        // Small startup delay to allow local server listener to bind
+        tokio::time::sleep(Duration::from_secs(2)).await;
+
+        loop {
+            register_with_retry(
+                &client,
+                &amaraki_url,
+                api_key.as_deref(),
+                &payload,
+                3,
+                Duration::from_secs(2),
+            )
+            .await;
+
+            tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        }
+    });
+}
+
+/// Aggregate unified cluster briefing with a 30-second TTL cache.
+pub async fn get_agent_briefing(state: &AppState) -> BriefingResponse {
+    get_agent_briefing_with_ttl(state, BRIEFING_CACHE_TTL).await
+}
+
+/// Aggregate unified cluster briefing with a configurable TTL (useful for testing).
+pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> BriefingResponse {
+    {
+        let guard = state.briefing_cache.read().await;
+        if let Some((cached_at, cached_briefing)) = guard.as_ref() {
+            if cached_at.elapsed() < ttl {
+                tracing::debug!("Returning cached agent briefing");
+                return cached_briefing.clone();
+            }
+        }
+    }
+
+    let (argocd_res, trivy_res, gpu, alerts_res, pods_res) = tokio::join!(
+        argocd_service::get_argocd_status(&state.http_client, &state.argocd_cache, false),
+        trivy_service::get_vulnerabilities(&state.k8s_cache),
+        collect_gpu_briefing(state),
+        state
+            .alerts_use_case
+            .execute(GetAlertsInput { force_refresh: false }),
+        state.kubernetes_repository.get_pods_status(false),
+    );
+
+    let argocd = match argocd_res {
+        Ok(val) => ArgoCdBriefing {
+            apps_synced: val.get("synced").and_then(|v| v.as_u64()).unwrap_or(0),
+            apps_degraded: val.get("degraded").and_then(|v| v.as_u64()).unwrap_or(0),
+            apps_progressing: val.get("progressing").and_then(|v| v.as_u64()).unwrap_or(0),
+        },
+        Err(e) => {
+            tracing::warn!("Briefing: ArgoCD status unavailable: {}", e);
+            ArgoCdBriefing::default()
+        }
+    };
+
+    let trivy = match trivy_res {
+        Ok(val) => TrivyBriefing {
+            critical_vulns: val.get("critical").and_then(|v| v.as_u64()).unwrap_or(0),
+            high_vulns: val.get("high").and_then(|v| v.as_u64()).unwrap_or(0),
+            images_scanned: val
+                .get("images")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.len() as u64)
+                .unwrap_or(0),
+        },
+        Err(e) => {
+            tracing::warn!("Briefing: Trivy vulnerabilities unavailable: {}", e);
+            TrivyBriefing::default()
+        }
+    };
+
+    let alerts = match alerts_res {
+        Ok(resp) => resp
+            .critical
+            .into_iter()
+            .chain(resp.warning.into_iter())
+            .filter_map(|a| serde_json::to_value(a).ok())
+            .collect(),
+        Err(e) => {
+            tracing::warn!("Briefing: Alerts unavailable: {}", e);
+            Vec::new()
+        }
+    };
+
+    let pods = match pods_res {
+        Ok(val) => PodsBriefing {
+            running: val
+                .get("running_pods")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            failed: val.get("error_pods").and_then(|v| v.as_u64()).unwrap_or(0),
+            pending: val
+                .get("pending_pods")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+        },
+        Err(e) => {
+            tracing::warn!("Briefing: Pods status unavailable: {}", e);
+            PodsBriefing::default()
+        }
+    };
+
+    let briefing = BriefingResponse {
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        argocd,
+        trivy,
+        gpu,
+        alerts,
+        pods,
+    };
+
+    {
+        let mut guard = state.briefing_cache.write().await;
+        *guard = Some((Instant::now(), briefing.clone()));
+    }
+
+    briefing
+}
+
+async fn collect_gpu_briefing(state: &AppState) -> GpuBriefing {
+    // 1. Check existing GPU status cache first
+    if let Some(cached) = state.general_cache.get("kusanagi_gpu_status").await {
+        if let Ok(val) = serde_json::from_str::<Value>(&cached) {
+            if let Some(nodes) = val.get("nodes").and_then(|n| n.as_array()) {
+                return summarize_gpu_nodes(nodes.clone());
+            }
+        }
+    }
+
+    // 2. Fallback to live Prometheus DCGM / GPU-HOT query
+    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
+        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
+    });
+    let metrics_map = fetch_dcgm_metrics_by_node(&state.http_client, &prometheus_url).await;
+    if metrics_map.is_empty() {
+        return GpuBriefing::default();
+    }
+
+    let nodes: Vec<Value> = metrics_map
+        .into_iter()
+        .map(|(name, m)| {
+            json!({
+                "name": name,
+                "status": if m.utilization >= 0.0 { "Ready" } else { "Unknown" },
+                "utilization": (m.utilization * 10.0).round() / 10.0,
+                "temperature": (m.temperature * 10.0).round() / 10.0,
+                "power_usage": (m.power_draw * 10.0).round() / 10.0,
+                "memory_used_mb": (m.memory_used * 10.0).round() / 10.0,
+                "memory_total_mb": (m.memory_total * 10.0).round() / 10.0,
+            })
+        })
+        .collect();
+
+    summarize_gpu_nodes(nodes)
+}
+
+fn summarize_gpu_nodes(nodes: Vec<Value>) -> GpuBriefing {
+    let mut total_mb = 0.0;
+    let mut used_mb = 0.0;
+
+    for node in &nodes {
+        total_mb += node
+            .get("memory_total_mb")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        used_mb += node
+            .get("memory_used_mb")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+    }
+
+    GpuBriefing {
+        nodes,
+        total_vram_gb: ((total_mb / 1024.0) * 100.0).round() / 100.0,
+        used_vram_gb: ((used_mb / 1024.0) * 100.0).round() / 100.0,
+    }
+}
+
+/// Fetch Section 9 status (Amaraki agents + Mnemosyne decisions) with graceful fallback.
+pub async fn get_section9_status(
+    client: &reqwest::Client,
+    amaraki_url: &str,
+    amaraki_api_key: Option<&str>,
+    mnemosyne_url: &str,
+    mnemosyne_api_key: Option<&str>,
+) -> Section9StatusResponse {
+    let agents_url = format!("{}/api/agents", amaraki_url.trim_end_matches('/'));
+    let decisions_url = format!("{}/api/v1/decisions", mnemosyne_url.trim_end_matches('/'));
+
+    let (agents_res, decisions_res) = tokio::join!(
+        fetch_json_with_auth(client, &agents_url, amaraki_api_key),
+        fetch_json_with_auth(client, &decisions_url, mnemosyne_api_key),
+    );
+
+    let mut errors = Vec::new();
+
+    let (amaraki_available, agents) = match agents_res {
+        Ok(val) => (true, extract_list(&val, &["agents", "data", "items"])),
+        Err(err) => {
+            tracing::warn!("Section 9: Amaraki unavailable: {}", err);
+            errors.push(format!("Amaraki unavailable: {}", err));
+            (false, Vec::new())
+        }
+    };
+
+    let (mnemosyne_available, raw_decisions) = match decisions_res {
+        Ok(val) => (true, extract_list(&val, &["decisions", "missions", "data", "items"])),
+        Err(err) => {
+            tracing::warn!("Section 9: Mnemosyne unavailable: {}", err);
+            errors.push(format!("Mnemosyne unavailable: {}", err));
+            (false, Vec::new())
+        }
+    };
+
+    let mut active_jobs = Vec::new();
+    for agent in &agents {
+        if let Some(job) = agent.get("current_job").filter(|j| !j.is_null()) {
+            active_jobs.push(json!({
+                "agent": agent.get("name").and_then(|v| v.as_str()).unwrap_or("unknown"),
+                "job": job,
+                "status": "running",
+            }));
+        }
+        if let Some(jobs) = agent.get("active_jobs").and_then(|j| j.as_array()) {
+            let agent_name = agent
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            for job in jobs {
+                active_jobs.push(json!({
+                    "agent": agent_name,
+                    "job": job,
+                    "status": job.get("status").and_then(|v| v.as_str()).unwrap_or("running"),
+                }));
+            }
+        }
+    }
+
+    for decision in &raw_decisions {
+        let status = decision
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(status.as_str(), "running" | "in_progress" | "pending" | "active") {
+            active_jobs.push(decision.clone());
+        }
+    }
+
+    let missions: Vec<Value> = raw_decisions.into_iter().take(10).collect();
+
+    Section9StatusResponse {
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        amaraki_available,
+        mnemosyne_available,
+        agents,
+        active_jobs,
+        missions,
+        errors,
+    }
+}
+
+async fn fetch_json_with_auth(
+    client: &reqwest::Client,
+    url: &str,
+    api_key: Option<&str>,
+) -> Result<Value, String> {
+    let mut req = client.get(url).timeout(Duration::from_secs(5));
+    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+        req = req.bearer_auth(key);
+    }
+
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+
+    resp.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+fn extract_list(val: &Value, candidate_keys: &[&str]) -> Vec<Value> {
+    if let Some(arr) = val.as_array() {
+        return arr.clone();
+    }
+    for key in candidate_keys {
+        if let Some(arr) = val.get(*key).and_then(|v| v.as_array()) {
+            return arr.clone();
+        }
+    }
+    Vec::new()
+}

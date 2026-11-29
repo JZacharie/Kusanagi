@@ -1,0 +1,198 @@
+{
+  "last_sync_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+  "total_pages": 229,
+  "docs_mode": "deterministic",
+  "docs_enabled": false,
+  "phase_timings": {
+    "traverse": 0.47,
+    "git.blame_index": 0.42,
+    "git.blame_graph": 0.42,
+    "git.history": 0.5,
+    "git.commit_index": 0.53,
+    "co_change": 0.03,
+    "git.fix_walk": 0.33,
+    "parse": 1.33,
+    "tsconfig": 0.08,
+    "git.repo_totals": 0.51,
+    "graph.rust_targets": 0.02,
+    "graph.ts_index": 0.09,
+    "graph.imports": 0.05,
+    "graph.type_refs": 0.02,
+    "graph.heritage": 0.0,
+    "graph.calls": 0.77,
+    "graph.dispatch": 0.02,
+    "git.files": 3.17,
+    "git.release": 0.02,
+    "git.fix_events": 0.0,
+    "git.episodes": 0.02,
+    "git": 4.41,
+    "dynamic_hints": 0.16,
+    "graph.metrics": 0.84,
+    "graph.communities": 0.14,
+    "external_systems": 0.01,
+    "decisions": 0.17,
+    "dead_code": 0.41,
+    "doc_drift": 1.23,
+    "health": 7.89,
+    "knowledge_graph.skeleton": 0.02,
+    "knowledge_graph.curate": 0.05,
+    "graph.flows": 0.03,
+    "generation.setup": 0.09,
+    "generation.checkpoint": 0.0,
+    "generation.embed": 0.16,
+    "generation.level1": 0.03,
+    "generation.level2": 0.16,
+    "generation.level3": 0.03,
+    "generation.level4": 0.22,
+    "generation.level5": 0.03,
+    "generation.level8": 0.03,
+    "generation.finalize": 0.05,
+    "onboarding": 0.09,
+    "generation.llm": 1.17,
+    "generation": 1.28,
+    "generation.persist_drain": 0.0,
+    "persist.commit.repository": 0.0,
+    "persist.commit.generation": 0.09,
+    "persist.commit.prune": 0.0,
+    "persist.commit.job": 0.02,
+    "persist.fts": 0.03,
+    "persist.commit_health": 10.05,
+    "persist.planner_stats": 0.03,
+    "persist": 12.95
+  },
+  "git_history_version": 5,
+  "git_history_coverage": {
+    "eligible_files": 221,
+    "files_with_history": 221,
+    "unavailable_files": 0,
+    "retained_commits": 1554,
+    "per_file_limit": 5000,
+    "global_commits": 820,
+    "deep_commits": 0,
+    "recent_files": 221,
+    "deep_files": 0,
+    "fallback_files": 0,
+    "complete_through_depth": 820,
+    "workers": 8
+  },
+  "decision_mining": {
+    "adr": {
+      "last_success_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_run_at": "2026-11-26T06:44:12+00:00",
+      "last_run_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_status": "ok"
+    },
+    "comment": {
+      "last_success_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_run_at": "2026-11-26T06:44:12+00:00",
+      "last_run_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_status": "ok"
+    },
+    "git_archaeology": {
+      "last_success_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_run_at": "2026-11-26T06:44:12+00:00",
+      "last_run_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_status": "ok"
+    },
+    "inline_marker": {
+      "last_success_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_run_at": "2026-11-26T06:44:12+00:00",
+      "last_run_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_status": "ok"
+    },
+    "pr": {
+      "last_success_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_run_at": "2026-11-26T06:44:12+00:00",
+      "last_run_commit": "ab120872bd087a9e62b0bb4475e9a712f083df63",
+      "last_status": "ok"
+    }
+  },
+  "run_mode": "standard",
+  "git_tier": "full",
+  "decision_lanes_pending": [
+    "git_archaeology",
+    "pr",
+    "comment"
+  ],
+  "index_scope": {
+    "version": 1,
+    "run_mode": "standard",
+    "content_provenance": "template",
+    "git_tier": "full",
+    "git_commit_cap": 5000,
+    "git_history_coverage": {
+      "eligible_files": 221,
+      "files_with_history": 221,
+      "unavailable_files": 0,
+      "retained_commits": 1554,
+      "per_file_limit": 5000,
+      "global_commits": 820,
+      "deep_commits": 0,
+      "recent_files": 221,
+      "deep_files": 0,
+      "fallback_files": 0,
+      "complete_through_depth": 820,
+      "workers": 8
+    },
+    "dropped_files": {
+      "generated": {
+        "count": 0,
+        "paths": [],
+        "truncated": false
+      }
+    },
+    "test_run": false,
+    "file_pages": {
+      "configured_cap": null,
+      "effective_cap": null,
+      "eligible": 176,
+      "generated": 176,
+      "omitted": 0
+    },
+    "analysis": {
+      "unavailable": [],
+      "skipped": []
+    },
+    "upgrade": {
+      "status": "pending",
+      "retryable": true,
+      "completed_stages": [],
+      "next_stage": null
+    },
+    "provider": {
+      "name": null,
+      "model": null,
+      "embedder": "mock",
+      "reused": false,
+      "model_cost_possible": false
+    },
+    "search": {
+      "full_text": "available",
+      "semantic": "unavailable",
+      "next_command": "repowise reindex --embedder ollama"
+    }
+  },
+  "knowledge_graph": {
+    "version": "1.0.0",
+    "node_count": 545,
+    "layer_count": 9,
+    "tour_steps": 12,
+    "has_summaries": true,
+    "fingerprint": "1b727c980f484283"
+  },
+  "store_format_version": 3,
+  "written_by_version": "0.62.0",
+  "config_fingerprint": "afedd7a6f9789c5afeed076af08e833cd8e9b2becdb73c2587f51026c42d26e3",
+  "config_dependency_fingerprints": {
+    "traversal": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "git_history": "d99bb45da7deff63e0039a86aaf95ff04d5e90a964a5d960e5af5eefc9df61a7",
+    "health": "594e0c42a3a22127976d1564801ee46ca91f3d761eb56819f9da91ba062024ad",
+    "generation": "f5b7577bdb41ceea81ef4d67218b99dd94011493d5118197cec1adc5ed006161",
+    "state_only": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "other": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  "health_analyzer_version": 46,
+  "security_scanner_version": 7,
+  "renderer_fingerprint": "4507e2bd8f84179171b704391355116b8b82da3eaf63762744d8f406a8860cb2:9e4fbceba77428dafd3ffa2fa40db2f2d5c64561f828e279b282062611acaca2",
+  "last_full_rescore_at": 1795287902.0
+}

@@ -44,6 +44,11 @@ async fn main() -> anyhow::Result<()> {
     // Create application state
     let state = AppState::new().await?;
 
+    // Start Amaraki registration background task (Wave 2 — #181)
+    kusanagi::domain::services::section9_service::start_amaraki_registration_task(
+        state.http_client.clone(),
+    );
+
     // Start Cilium background refresh task
     if let Some(client) = &state.kube_client {
         let cilium_service = kusanagi::domain::services::cilium_service::CiliumService::new(

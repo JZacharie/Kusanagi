@@ -300,15 +300,15 @@ pub async fn scale_workload_handler(
 }
 
 #[derive(Default, Clone)]
-struct NodeGpuMetrics {
-    utilization: f64,
-    temperature: f64,
-    power_draw: f64,
-    memory_used: f64,
-    memory_total: f64,
+pub struct NodeGpuMetrics {
+    pub utilization: f64,
+    pub temperature: f64,
+    pub power_draw: f64,
+    pub memory_used: f64,
+    pub memory_total: f64,
 }
 
-async fn fetch_dcgm_metrics_by_node(
+pub async fn fetch_dcgm_metrics_by_node(
     client: &reqwest::Client,
     prometheus_url: &str,
 ) -> HashMap<String, NodeGpuMetrics> {
