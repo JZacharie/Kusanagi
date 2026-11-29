@@ -11,6 +11,7 @@ pub mod mcp;
 
 pub mod metrics;
 pub mod prometheus;
+pub mod section9;
 pub mod slack;
 pub mod streaming;
 pub mod system;
@@ -26,6 +27,7 @@ pub use llm::*;
 pub use mcp::*;
 pub use metrics::metrics_handler as core_metrics_handler;
 pub use prometheus::*;
+pub use section9::*;
 pub use slack::*;
 pub use streaming::*;
 pub use system::*;

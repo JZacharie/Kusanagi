@@ -1,0 +1,9 @@
+commit_limit: 5000
+embedder: mock
+distill:
+  commands:
+    enabled: true
+hooks:
+  read_skeleton: true
+  search_digest: true
+  read_reread: true
