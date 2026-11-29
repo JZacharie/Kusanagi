@@ -309,7 +309,7 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
         Ok(resp) => resp
             .critical
             .into_iter()
-            .chain(resp.warning.into_iter())
+            .chain(resp.warning)
             .filter_map(|a| serde_json::to_value(a).ok())
             .collect(),
         Err(e) => {
