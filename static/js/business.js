@@ -198,12 +198,16 @@ const BusinessDashboard = {
                 attributionControl: true
             });
 
-            // Dark Matter tile layer (CartoDB)
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-                attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
-                subdomains: 'abcd',
-                maxZoom: 20
+            // OpenStreetMap tile layer with dark-mode filter (no API key required)
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 19
             }).addTo(this.map);
+
+            const tilePane = this.map.getPane('tilePane');
+            if (tilePane) {
+                tilePane.style.filter = 'invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)';
+            }
 
             // Add Zoom Control at bottom right
             L.control.zoom({ position: 'bottomright' }).addTo(this.map);
