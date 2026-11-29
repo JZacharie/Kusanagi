@@ -20,7 +20,7 @@ use crate::state::AppState;
 /// Default Amaraki service URL inside the jo3 cluster.
 pub const DEFAULT_AMARAKI_URL: &str = "http://amaraki.amaraki.svc.cluster.local:80";
 /// Default Mnemosyne service URL inside the jo3 cluster.
-pub const DEFAULT_MNEMOSYNE_URL: &str = "http://mnemosyne.mnemosyne.svc.cluster.local:80";
+pub const DEFAULT_MNEMOSYNE_URL: &str = "http://mnemosyne.mnemosyne.svc.cluster.local:8080";
 /// Default Kusanagi self URL advertised to Amaraki.
 pub const DEFAULT_KUSANAGI_SELF_URL: &str = "http://kusanagi.kusanagi.svc.cluster.local:8080";
 /// Heartbeat interval (5 minutes).
@@ -270,9 +270,9 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
         argocd_service::get_argocd_status(&state.http_client, &state.argocd_cache, false),
         trivy_service::get_vulnerabilities(&state.k8s_cache),
         collect_gpu_briefing(state),
-        state
-            .alerts_use_case
-            .execute(GetAlertsInput { force_refresh: false }),
+        state.alerts_use_case.execute(GetAlertsInput {
+            force_refresh: false
+        }),
         state.kubernetes_repository.get_pods_status(false),
         state.ha_use_case.get_devices(),
     );
@@ -457,7 +457,10 @@ pub async fn get_section9_status(
     };
 
     let (mnemosyne_available, raw_decisions) = match decisions_res {
-        Ok(val) => (true, extract_list(&val, &["decisions", "missions", "data", "items"])),
+        Ok(val) => (
+            true,
+            extract_list(&val, &["decisions", "missions", "data", "items"]),
+        ),
         Err(err) => {
             tracing::warn!("Section 9: Mnemosyne unavailable: {}", err);
             errors.push(format!("Mnemosyne unavailable: {}", err));
@@ -495,7 +498,10 @@ pub async fn get_section9_status(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_lowercase();
-        if matches!(status.as_str(), "running" | "in_progress" | "pending" | "active") {
+        if matches!(
+            status.as_str(),
+            "running" | "in_progress" | "pending" | "active"
+        ) {
             active_jobs.push(decision.clone());
         }
     }
@@ -542,7 +548,6 @@ fn extract_list(val: &Value, candidate_keys: &[&str]) -> Vec<Value> {
     }
     Vec::new()
 }
-
 
 /// Evaluate GPU recommendation for Pylos model evolution (Issue #184).
 pub fn evaluate_gpu_recommendation(
