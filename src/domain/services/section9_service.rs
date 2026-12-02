@@ -687,4 +687,63 @@ mod tests {
         let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
         assert_eq!(rec.action, "SCALE_DOWN_THERMAL");
     }
+
+    #[test]
+    fn gpu_recommendation_no_telemetry_when_empty() {
+        let gpu = GpuBriefing::default();
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        assert_eq!(rec.action, "NO_GPU_TELEMETRY");
+        assert_eq!(rec.nodes_count, 0);
+        assert_eq!(rec.avg_utilization_pct, 0.0);
+        assert_eq!(rec.free_vram_gb, 0.0);
+    }
+
+    #[test]
+    fn gpu_recommendation_unload_idle_model() {
+        let gpu = GpuBriefing {
+            nodes: vec![json!({
+                "name": "vm169",
+                "utilization": 4.0,
+                "temperature": 45.0
+            })],
+            total_vram_gb: 16.0,
+            used_vram_gb: 12.0,
+        };
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        assert_eq!(rec.action, "UNLOAD_IDLE_MODEL");
+        assert_eq!(rec.free_vram_gb, 4.0);
+    }
+
+    #[test]
+    fn gpu_recommendation_keep_nominal() {
+        let gpu = GpuBriefing {
+            nodes: vec![json!({
+                "name": "vm169",
+                "utilization": 55.0,
+                "temperature": 65.0
+            })],
+            total_vram_gb: 16.0,
+            used_vram_gb: 12.0,
+        };
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        assert_eq!(rec.action, "KEEP");
+    }
+
+    #[test]
+    fn gpu_recommendation_multi_node_averages_util_and_takes_max_temp() {
+        let gpu = GpuBriefing {
+            nodes: vec![
+                json!({ "name": "gpu-1", "utilization": 20.0, "temperature": 50.0 }),
+                json!({ "name": "gpu-2", "utilization": 40.0, "temperature": 72.0 }),
+            ],
+            total_vram_gb: 32.0,
+            used_vram_gb: 8.0,
+        };
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        assert_eq!(rec.action, "LOAD_MODEL");
+        assert_eq!(rec.nodes_count, 2);
+        assert_eq!(rec.avg_utilization_pct, 30.0);
+        assert_eq!(rec.max_temperature_c, 72.0);
+        assert_eq!(rec.free_vram_gb, 24.0);
+    }
 }
