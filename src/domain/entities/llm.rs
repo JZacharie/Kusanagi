@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum LlmProvider {
-    /// LiteLLM proxy (recommended for multi-provider)
+    /// Pylos governed LLM gateway (recommended default)
     #[default]
+    Pylos,
+    /// LiteLLM proxy (multi-provider)
     Litellm,
     /// Ollama direct (local)
     Ollama,
@@ -52,7 +54,7 @@ impl Default for LlmConfig {
     fn default() -> Self {
         Self {
             provider: LlmProvider::default(),
-            base_url: "http://litellm.litellm.svc.cluster.local:4000".to_string(),
+            base_url: "http://pylos.pylos.svc.cluster.local:3000/v1".to_string(),
             api_key: None,
             model: "gpt-3.5-turbo".to_string(),
             timeout_secs: 60,
@@ -63,12 +65,22 @@ impl Default for LlmConfig {
     }
 }
 
+fn normalize_pylos_v1_url(raw: &str) -> String {
+    let trimmed = raw.trim_end_matches('/');
+    if trimmed.ends_with("/v1") {
+        trimmed.to_string()
+    } else {
+        format!("{}/v1", trimmed)
+    }
+}
+
 impl LlmConfig {
     /// Load configuration from environment variables
     pub fn from_env() -> Self {
         let provider = std::env::var("LLM_PROVIDER")
             .ok()
             .and_then(|p| match p.to_lowercase().as_str() {
+                "pylos" => Some(LlmProvider::Pylos),
                 "litellm" => Some(LlmProvider::Litellm),
                 "ollama" => Some(LlmProvider::Ollama),
                 "openai" => Some(LlmProvider::Openai),
@@ -78,9 +90,17 @@ impl LlmConfig {
             .unwrap_or_default();
 
         let base_url = std::env::var("LLM_BASE_URL")
+            .or_else(|_| {
+                if provider == LlmProvider::Pylos {
+                    std::env::var("PYLOS_URL").map(|u| normalize_pylos_v1_url(&u))
+                } else {
+                    Err(std::env::VarError::NotPresent)
+                }
+            })
             .or_else(|_| std::env::var("LITELLM_URL"))
             .or_else(|_| std::env::var("OLLAMA_HOST"))
             .unwrap_or_else(|_| match provider {
+                LlmProvider::Pylos => "http://pylos.pylos.svc.cluster.local:3000/v1".to_string(),
                 LlmProvider::Litellm => "http://litellm.litellm.svc.cluster.local:4000".to_string(),
                 LlmProvider::Ollama => "http://localhost:11434".to_string(),
                 LlmProvider::Openai => "https://api.openai.com/v1".to_string(),
@@ -92,9 +112,10 @@ impl LlmConfig {
             Err(_) => match std::env::var("OLLAMA_MODEL") {
                 Ok(m) => m,
                 Err(_) => match provider {
-                    LlmProvider::Litellm => "gpt-3.5-turbo".to_string(),
+                    LlmProvider::Pylos | LlmProvider::Litellm | LlmProvider::Openai => {
+                        "gpt-3.5-turbo".to_string()
+                    }
                     LlmProvider::Ollama => "llama2".to_string(),
-                    LlmProvider::Openai => "gpt-3.5-turbo".to_string(),
                     LlmProvider::Anthropic => "claude-3-haiku-20240307".to_string(),
                 },
             },
@@ -103,7 +124,9 @@ impl LlmConfig {
         Self {
             provider,
             base_url,
-            api_key: std::env::var("LLM_API_KEY")
+            api_key: std::env::var("PYLOS_VIRTUAL_KEY")
+                .or_else(|_| std::env::var("PYLOS_API_KEY"))
+                .or_else(|_| std::env::var("LLM_API_KEY"))
                 .or_else(|_| std::env::var("OPENAI_API_KEY"))
                 .or_else(|_| std::env::var("ANTHROPIC_API_KEY"))
                 .ok(),
