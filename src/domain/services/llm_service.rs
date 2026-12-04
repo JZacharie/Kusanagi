@@ -55,11 +55,14 @@ impl LlmService {
         Err(last_error.unwrap_or(LlmError::Unknown("Max retries exceeded".to_string())))
     }
 
-    /// Perform ASR (Speech-to-Text) using LiteLLM
+    /// Perform ASR (Speech-to-Text) using Pylos or LiteLLM
     pub async fn asr(&self, audio_data: Vec<u8>, filename: &str) -> Result<AsrResult, LlmError> {
-        if self.config.provider != LlmProvider::Litellm {
+        if !matches!(
+            self.config.provider,
+            LlmProvider::Pylos | LlmProvider::Litellm
+        ) {
             return Err(LlmError::ConfigError(
-                "ASR only supported with LiteLLM provider".to_string(),
+                "ASR only supported with Pylos or LiteLLM provider".to_string(),
             ));
         }
 
@@ -116,16 +119,24 @@ impl LlmService {
     /// Single completion attempt
     async fn try_complete(&self, prompt: &str) -> Result<String, LlmError> {
         match self.config.provider {
-            LlmProvider::Litellm => self.call_litellm(prompt).await,
+            LlmProvider::Pylos => self.call_openai_compatible(prompt, "Pylos").await,
+            LlmProvider::Litellm => self.call_openai_compatible(prompt, "LiteLLM").await,
             LlmProvider::Ollama => self.call_ollama(prompt).await,
             LlmProvider::Openai => self.call_openai(prompt).await,
             LlmProvider::Anthropic => self.call_anthropic(prompt).await,
         }
     }
 
-    /// Call LiteLLM proxy
-    async fn call_litellm(&self, prompt: &str) -> Result<String, LlmError> {
-        let url = format!("{}/chat/completions", self.config.base_url);
+    /// Call OpenAI-compatible gateway (Pylos or LiteLLM)
+    async fn call_openai_compatible(
+        &self,
+        prompt: &str,
+        provider_label: &str,
+    ) -> Result<String, LlmError> {
+        let url = format!(
+            "{}/chat/completions",
+            self.config.base_url.trim_end_matches('/')
+        );
 
         let body = serde_json::json!({
             "model": self.config.model,
@@ -142,7 +153,7 @@ impl LlmService {
             request = request.header("Authorization", format!("Bearer {}", key));
         }
 
-        debug!("Calling LiteLLM at {}", url);
+        debug!("Calling {} at {}", provider_label, url);
 
         let response = request.send().await.map_err(|e| {
             if e.is_timeout() {
@@ -155,7 +166,10 @@ impl LlmService {
         if !response.status().is_success() {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
-            return Err(LlmError::ApiError(format!("HTTP {}: {}", status, text)));
+            return Err(LlmError::ApiError(format!(
+                "{} HTTP {}: {}",
+                provider_label, status, text
+            )));
         }
 
         let json: serde_json::Value = response

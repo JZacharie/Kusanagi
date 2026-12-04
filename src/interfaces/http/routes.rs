@@ -2,12 +2,17 @@
 // Extracted from main.rs for better organization
 
 use axum::{
+    extract::Query,
+    http::{header, HeaderName, Method},
     middleware,
     routing::{delete, get, post},
     Router,
 };
 use tower_http::{
-    compression::CompressionLayer, cors::CorsLayer, services::ServeDir, trace::TraceLayer,
+    compression::CompressionLayer,
+    cors::{AllowOrigin, CorsLayer},
+    services::ServeDir,
+    trace::TraceLayer,
 };
 
 use crate::state::AppState;
@@ -30,10 +35,63 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::interfaces::http::a2ui_handlers::*;
+use crate::interfaces::http::middleware::auth::{
+    mutating_guard, require_audit_read_auth, AuthConfig, Role,
+};
+use crate::interfaces::http::response::api_success;
 use std::sync::Arc;
+
+#[derive(serde::Deserialize)]
+struct AuditQuery {
+    limit: Option<usize>,
+}
+
+async fn get_audit_logs_handler(
+    Query(query): Query<AuditQuery>,
+    audit: Arc<crate::domain::services::audit_service::AuditService>,
+) -> impl axum::response::IntoResponse {
+    let limit = query.limit.unwrap_or(100).min(1000);
+    let entries = audit.recent(limit);
+    api_success(serde_json::json!({
+        "entries": entries,
+        "count": entries.len(),
+    }))
+}
+
+fn configure_cors() -> CorsLayer {
+    let methods = [Method::GET, Method::POST, Method::DELETE, Method::OPTIONS];
+    let headers = [
+        header::AUTHORIZATION,
+        header::CONTENT_TYPE,
+        HeaderName::from_static("x-approval-token"),
+        HeaderName::from_static("x-approval-id"),
+        HeaderName::from_static("x-dry-run"),
+        HeaderName::from_static("x-actor"),
+    ];
+
+    let origins: Vec<axum::http::HeaderValue> = std::env::var("KUSANAGI_CORS_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse().ok())
+        .collect();
+
+    let base = CorsLayer::new()
+        .allow_methods(methods)
+        .allow_headers(headers);
+
+    if origins.is_empty() {
+        base
+    } else {
+        base.allow_origin(AllowOrigin::list(origins))
+    }
+}
 
 /// Configure all application routes
 pub fn configure_routes(state: AppState) -> Router {
+    let auth_config = Arc::new(AuthConfig::from_env());
+    let audit_service = Arc::new(crate::domain::services::audit_service::AuditService::from_env());
     // Rate Limiting Configuration
     // Very high limits for SPA initial load - many requests fire simultaneously
     let rate_limit = std::env::var("KUSANAGI_RATE_LIMIT_PER_SECOND")
@@ -92,10 +150,6 @@ pub fn configure_routes(state: AppState) -> Router {
         // Hexagonal routes
         .route("/api/alerts", get(get_alerts_handler))
         .route("/api/backups", get(get_backups_handler))
-        .route(
-            "/api/backups/{namespace}/{name}/trigger",
-            post(trigger_backup_handler),
-        )
         .route("/api/ha/devices", get(get_devices_handler))
         .route("/api/ha/sensors", get(get_sensors_handler))
         .route("/api/ha/automations", get(get_automations_handler))
@@ -124,13 +178,7 @@ pub fn configure_routes(state: AppState) -> Router {
         )
         .route("/api/k8s/limits", get(get_limits_handler))
         .route("/api/k8s/gpu", get(get_gpu_status_handler))
-        .route("/api/k8s/gpu/scale", post(scale_workload_handler))
         .route("/api/k8s/pods/{namespace}/{name}/logs", get(pod_logs))
-        .route(
-            "/api/pods/delete-error-pods",
-            post(delete_error_pods_handler),
-        )
-        .route("/api/pods/force-delete", post(force_delete_pod_handler))
         .route("/api/storage", get(storage))
         .route("/api/storage/analysis", get(storage_analysis))
         .route("/api/ingress", get(ingress))
@@ -138,7 +186,6 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/api/pods/{namespace}/{name}/logs", get(pod_logs))
         .route("/api/applications/360", get(applications_360_status))
         .route("/api/argocd/status", get(argocd_status))
-        .route("/api/argocd/sync", post(argocd_sync))
         .route("/api/news", get(news))
         .route("/api/news/refresh", post(news_refresh))
         .route("/api/streaming", get(streaming))
@@ -164,7 +211,10 @@ pub fn configure_routes(state: AppState) -> Router {
             get(deepseek_metrics_handler),
         )
         .route("/api/monitoring/pylos/metrics", get(pylos_metrics_handler))
-        .route("/api/monitoring/gemini/metrics", get(gemini_metrics_handler))
+        .route(
+            "/api/monitoring/gemini/metrics",
+            get(gemini_metrics_handler),
+        )
         .route("/api/tailscale/devices", get(get_tailscale_devices_handler))
         .route("/api/dashboard/metrics", get(metrics_handler)) // Dashboard metrics
         .route("/api/github/pipelines", get(github_pipelines_handler))
@@ -177,15 +227,9 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/api/proxmox/containers", get(get_containers_handler))
         .route("/api/proxmox/nodes", get(get_nodes_handler))
         .route("/api/proxmox/zfs", get(get_zfs_handler))
-        .route(
-            "/api/proxmox/volume/{server}/{node}/{storage}/{volume}",
-            delete(delete_volume_handler),
-        )
-        .route("/api/proxmox/deploy-compose", post(deploy_compose_handler))
         // MQTT routes
         .route("/api/mqtt/devices", get(get_mqtt_devices_handler))
         .route("/api/mqtt/messages", get(get_mqtt_messages_handler))
-        .route("/api/github/promote", post(promote_to_prod_handler))
         // A2UI routes
         .route("/api/a2ui/message", post(post_a2ui_message_handler))
         .route("/api/a2ui/surface/{id}", get(get_a2ui_surface_handler))
@@ -193,13 +237,62 @@ pub fn configure_routes(state: AppState) -> Router {
         // Section 9 routes (Wave 2 — #182, #185 & Wave 3 — #184)
         .route("/api/agent/briefing", get(agent_briefing_handler))
         .route("/api/section9/status", get(section9_status_handler))
-        .route("/api/k8s/gpu/recommendation", get(gpu_recommendation_handler))
+        .route(
+            "/api/k8s/gpu/recommendation",
+            get(gpu_recommendation_handler),
+        )
         // Apply rate limiting specifically to these routes
-        .layer(GovernorLayer::new(governor_conf))
+        .layer(GovernorLayer::new(governor_conf.clone()))
         // Convert 429 errors to JSON
         .layer(middleware::from_fn(
             crate::interfaces::http::middleware::error_handler::error_handler,
         ));
+
+    // Mutating Operator routes: Bearer Auth (Operator+) + HITL gate + Immutable Audit
+    let operator_mutating_routes = Router::new()
+        .route("/api/k8s/gpu/scale", post(scale_workload_handler))
+        .route("/api/argocd/sync", post(argocd_sync))
+        .route("/api/pods/force-delete", post(force_delete_pod_handler))
+        .route(
+            "/api/pods/delete-error-pods",
+            post(delete_error_pods_handler),
+        )
+        .route(
+            "/api/backups/{namespace}/{name}/trigger",
+            post(trigger_backup_handler),
+        )
+        .layer(middleware::from_fn({
+            let auth = auth_config.clone();
+            let audit = audit_service.clone();
+            move |req, next| mutating_guard(auth.clone(), audit.clone(), Role::Operator, req, next)
+        }))
+        .layer(GovernorLayer::new(governor_conf.clone()));
+
+    // Destructive / Production Admin routes: Bearer Auth (Admin) + HITL gate + Immutable Audit
+    let admin_mutating_routes = Router::new()
+        .route("/api/github/promote", post(promote_to_prod_handler))
+        .route(
+            "/api/proxmox/volume/{server}/{node}/{storage}/{volume}",
+            delete(delete_volume_handler),
+        )
+        .route("/api/proxmox/deploy-compose", post(deploy_compose_handler))
+        .layer(middleware::from_fn({
+            let auth = auth_config.clone();
+            let audit = audit_service.clone();
+            move |req, next| mutating_guard(auth.clone(), audit.clone(), Role::Admin, req, next)
+        }))
+        .layer(GovernorLayer::new(governor_conf));
+
+    // Audit log read route (Operator+ Bearer Auth)
+    let audit_for_read = audit_service.clone();
+    let audit_routes = Router::new()
+        .route(
+            "/api/audit/logs",
+            get(move |query| get_audit_logs_handler(query, audit_for_read.clone())),
+        )
+        .layer(middleware::from_fn(move |req, next| {
+            require_audit_read_auth(auth_config.clone(), req, next)
+        }));
 
     Router::new()
         // Swagger UI - FastAPI-like interactive API documentation
@@ -217,6 +310,9 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/api/ws/notifications", get(ws_notifications_handler))
         // Merge API routes (With Rate Limit)
         .merge(api_routes)
+        .merge(operator_mutating_routes)
+        .merge(admin_mutating_routes)
+        .merge(audit_routes)
         // Static files (must be after API routes)
         .nest_service("/static", ServeDir::new("./static"))
         // Layers (applied in reverse order - last one is executed first)
@@ -224,7 +320,7 @@ pub fn configure_routes(state: AppState) -> Router {
         .layer(middleware::from_fn(
             crate::interfaces::http::middleware::metrics::track_metrics,
         ))
-        .layer(CorsLayer::permissive())
+        .layer(configure_cors())
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         // State (must be last)

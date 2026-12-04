@@ -1,5 +1,6 @@
 pub mod alert_service;
 pub mod argocd_service;
+pub mod audit_service;
 pub mod chat_service;
 pub mod cilium_service;
 pub mod diagnostic_service;
