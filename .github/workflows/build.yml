@@ -2,7 +2,7 @@ name: Kusanagi Build
 
 # Workflow CI/CD pour le projet Kusanagi
 # Ce pipeline gère :
-# 1. Validation rapide (lint, check, audit)
+# 1. Validation rapide (lint, check, tests, audit)
 # 2. Scan de sécurité
 # 3. Compilation optimisée (cache Rust)
 # 4. Construction de l'image Docker (GHCR)
@@ -28,7 +28,7 @@ env:
 jobs:
   # ============================================================================
   # Phase 1: Validation Rapide
-  # Exécution parallèle des tests, linter et audit de dépendances
+  # Exécution des étapes de validation : linter (clippy), compilation (check), tests (workspace) et audit de dépendances
   # ============================================================================
   fast-check:
     name: ⚡ Quick Validation
@@ -52,6 +52,9 @@ jobs:
 
       - name: Quick compile check
         run: cargo check
+
+      - name: Run workspace tests
+        run: cargo test --workspace
 
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
