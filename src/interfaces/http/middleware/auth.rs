@@ -138,13 +138,13 @@ impl AuthConfig {
         }
     }
 
-    fn authenticate(&self, bearer: &str) -> Option<&TokenEntry> {
+    pub fn authenticate(&self, bearer: &str) -> Option<&TokenEntry> {
         self.tokens
             .iter()
             .find(|entry| constant_time_eq(entry.token.as_bytes(), bearer.as_bytes()))
     }
 
-    fn is_valid_approval(&self, candidate: &str) -> bool {
+    pub fn is_valid_approval(&self, candidate: &str) -> bool {
         !self.approval_tokens.is_empty()
             && self
                 .approval_tokens
@@ -165,7 +165,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
+pub fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
     let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     raw.strip_prefix("Bearer ")
         .map(str::trim)

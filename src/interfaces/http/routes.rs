@@ -35,9 +35,7 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::interfaces::http::a2ui_handlers::*;
-use crate::interfaces::http::middleware::auth::{
-    mutating_guard, require_audit_read_auth, AuthConfig, Role,
-};
+use crate::interfaces::http::middleware::auth::{mutating_guard, require_audit_read_auth, Role};
 use crate::interfaces::http::response::api_success;
 use std::sync::Arc;
 
@@ -90,8 +88,8 @@ fn configure_cors() -> CorsLayer {
 
 /// Configure all application routes
 pub fn configure_routes(state: AppState) -> Router {
-    let auth_config = Arc::new(AuthConfig::from_env());
-    let audit_service = Arc::new(crate::domain::services::audit_service::AuditService::from_env());
+    let auth_config = state.auth_config.clone();
+    let audit_service = state.audit_service.clone();
     // Rate Limiting Configuration
     // Very high limits for SPA initial load - many requests fire simultaneously
     let rate_limit = std::env::var("KUSANAGI_RATE_LIMIT_PER_SECOND")
@@ -301,6 +299,7 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/", get(index_handler))
         .route("/health", get(health_check))
         .route("/metrics", get(core_metrics_handler))
+        .route("/mcp", post(mcp_jsonrpc_handler))
         // Redirect /docs to Swagger UI for interactive API testing
         .route(
             "/docs",

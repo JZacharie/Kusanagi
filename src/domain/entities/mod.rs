@@ -28,9 +28,10 @@ pub use llm::{LlmConfig, LlmConfigInfo, LlmError, LlmHealthResponse, LlmProvider
 
 // Re-export MCP entities
 pub use mcp::{
-    CiliumPolicy, CiliumPolicySummary, K8sResourceSummary, McpConfig, McpRequest, McpResponse,
-    PolicyReportOverview, PolicySummary, PolicyViolation, SteampipeResult, TrivyImageReport,
-    TrivyVulnerabilitySummary,
+    CiliumPolicy, CiliumPolicySummary, JsonRpcError, JsonRpcRequest, JsonRpcResponse,
+    K8sResourceSummary, McpConfig, McpContentItem, McpRequest, McpResponse, McpToolAnnotations,
+    McpToolCallResult, McpToolDefinition, PolicyReportOverview, PolicySummary, PolicyViolation,
+    SteampipeResult, TrivyImageReport, TrivyVulnerabilitySummary,
 };
 
 // ==================== Cluster Entities ====================

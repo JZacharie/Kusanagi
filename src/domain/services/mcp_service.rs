@@ -4,18 +4,20 @@
 //! to infrastructure data (Kubernetes, Cilium, Steampipe, Trivy).
 
 use crate::domain::entities::mcp::{
-    CiliumPolicySummary, K8sResourceSummary, McpConfig, McpRequest, McpResponse,
+    CiliumPolicySummary, JsonRpcRequest, JsonRpcResponse, K8sResourceSummary, McpConfig,
     OpenObserveQueryResult, PolicyReportOverview, PolicySummary, PolicyViolation, SteampipeResult,
     TrivyVulnerabilitySummary,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::{info, warn};
 
-/// Service for handling MCP integrations
+/// Service for handling MCP integrations via standard JSON-RPC 2.0
 pub struct McpService {
     config: McpConfig,
     http_client: reqwest::Client,
     kube_client: Option<kube::Client>,
     cache: std::sync::Arc<crate::AdvancedCache<String>>,
+    next_id: AtomicU64,
 }
 
 impl McpService {
@@ -24,7 +26,15 @@ impl McpService {
         kube_client: Option<kube::Client>,
         cache: std::sync::Arc<crate::AdvancedCache<String>>,
     ) -> Self {
-        let config = McpConfig::default();
+        Self::with_config(McpConfig::default(), kube_client, cache)
+    }
+
+    /// Create a new MCP service with explicit configuration (useful for testing)
+    pub fn with_config(
+        config: McpConfig,
+        kube_client: Option<kube::Client>,
+        cache: std::sync::Arc<crate::AdvancedCache<String>>,
+    ) -> Self {
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(config.timeout_secs))
             .build()
@@ -35,37 +45,73 @@ impl McpService {
             http_client,
             kube_client,
             cache,
+            next_id: AtomicU64::new(1),
         }
     }
 
-    /// Helper to make MCP requests
-    async fn request(
+    /// Call an MCP tool using standard Streamable HTTP JSON-RPC 2.0 (`tools/call`).
+    pub async fn call_tool(
         &self,
         url: &str,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<McpResponse, String> {
-        let request = McpRequest {
-            method: method.to_string(),
-            params,
+        tool_name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let req_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(serde_json::json!(req_id)),
+            method: "tools/call".to_string(),
+            params: Some(serde_json::json!({
+                "name": tool_name,
+                "arguments": arguments,
+            })),
         };
 
         let response = self
             .http_client
             .post(url)
+            .header(
+                reqwest::header::ACCEPT,
+                "application/json, text/event-stream",
+            )
             .json(&request)
             .send()
             .await
             .map_err(|e| format!("MCP request failed: {}", e))?;
 
-        if !response.status().is_success() {
-            return Err(format!("MCP server returned status: {}", response.status()));
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("MCP server returned status: {}", status));
         }
 
-        response
-            .json::<McpResponse>()
+        let is_sse = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
+            .unwrap_or(false);
+
+        let body = response
+            .text()
             .await
-            .map_err(|e| format!("Failed to parse MCP response: {}", e))
+            .map_err(|e| format!("Failed to read MCP response body: {}", e))?;
+
+        let rpc_response: JsonRpcResponse = if is_sse {
+            parse_sse_jsonrpc_response(&body)?
+        } else {
+            serde_json::from_str(&body)
+                .map_err(|e| format!("Failed to parse MCP JSON-RPC response: {}", e))?
+        };
+
+        if let Some(err) = rpc_response.error {
+            return Err(format!("MCP error ({}): {}", err.code, err.message));
+        }
+
+        let result = rpc_response
+            .result
+            .ok_or_else(|| "No result in MCP JSON-RPC response".to_string())?;
+
+        extract_mcp_tool_payload(result)
     }
 
     // ==================== Kubernetes MCP ====================
@@ -82,23 +128,11 @@ impl McpService {
         });
 
         match self
-            .request(&self.config.kubernetes_url, "list_resources", params)
+            .call_tool(&self.config.kubernetes_url, "list_resources", params)
             .await
         {
-            Ok(response) => {
-                if response.success {
-                    if let Some(data) = response.data {
-                        serde_json::from_value(data)
-                            .map_err(|e| format!("Failed to parse K8s resources: {}", e))
-                    } else {
-                        Err("No data in MCP response".to_string())
-                    }
-                } else {
-                    Err(response
-                        .error
-                        .unwrap_or_else(|| "Unknown MCP error".to_string()))
-                }
-            }
+            Ok(data) => serde_json::from_value(data)
+                .map_err(|e| format!("Failed to parse K8s resources: {}", e)),
             Err(e) => {
                 warn!("MCP Kubernetes unavailable, using fallback: {}", e);
                 // Fallback: return placeholder data
@@ -128,23 +162,11 @@ impl McpService {
         });
 
         match self
-            .request(&self.config.cilium_url, "list_policies", params)
+            .call_tool(&self.config.cilium_url, "list_policies", params)
             .await
         {
-            Ok(response) => {
-                if response.success {
-                    if let Some(data) = response.data {
-                        serde_json::from_value(data)
-                            .map_err(|e| format!("Failed to parse Cilium policies: {}", e))
-                    } else {
-                        Err("No data in MCP response".to_string())
-                    }
-                } else {
-                    Err(response
-                        .error
-                        .unwrap_or_else(|| "Unknown MCP error".to_string()))
-                }
-            }
+            Ok(data) => serde_json::from_value(data)
+                .map_err(|e| format!("Failed to parse Cilium policies: {}", e)),
             Err(e) => {
                 warn!("MCP Cilium unavailable: {}", e);
                 Ok(CiliumPolicySummary {
@@ -172,23 +194,11 @@ impl McpService {
         });
 
         match self
-            .request(&self.config.steampipe_url, "query", params)
+            .call_tool(&self.config.steampipe_url, "query", params)
             .await
         {
-            Ok(response) => {
-                if response.success {
-                    if let Some(data) = response.data {
-                        serde_json::from_value(data)
-                            .map_err(|e| format!("Failed to parse Steampipe result: {}", e))
-                    } else {
-                        Err("No data in MCP response".to_string())
-                    }
-                } else {
-                    Err(response
-                        .error
-                        .unwrap_or_else(|| "Unknown MCP error".to_string()))
-                }
-            }
+            Ok(data) => serde_json::from_value(data)
+                .map_err(|e| format!("Failed to parse Steampipe result: {}", e)),
             Err(e) => {
                 warn!("MCP Steampipe unavailable: {}", e);
                 Err(format!("Steampipe MCP server unavailable: {}", e))
@@ -213,23 +223,11 @@ impl McpService {
         let params = serde_json::json!({});
 
         let result = match self
-            .request(&self.config.trivy_url, "get_vulnerabilities", params)
+            .call_tool(&self.config.trivy_url, "get_vulnerabilities", params)
             .await
         {
-            Ok(response) => {
-                if response.success {
-                    if let Some(data) = response.data {
-                        serde_json::from_value(data)
-                            .map_err(|e| format!("Failed to parse Trivy report: {}", e))
-                    } else {
-                        Err("No data in MCP response".to_string())
-                    }
-                } else {
-                    Err(response
-                        .error
-                        .unwrap_or_else(|| "Unknown MCP error".to_string()))
-                }
-            }
+            Ok(data) => serde_json::from_value(data)
+                .map_err(|e| format!("Failed to parse Trivy report: {}", e)),
             Err(e) => {
                 warn!("MCP Trivy unavailable: {}", e);
                 return Err(format!("MCP Trivy unavailable: {}", e));
@@ -267,23 +265,11 @@ impl McpService {
         });
 
         match self
-            .request(&self.config.openobserve_url, "query", params)
+            .call_tool(&self.config.openobserve_url, "query", params)
             .await
         {
-            Ok(response) => {
-                if response.success {
-                    if let Some(data) = response.data {
-                        serde_json::from_value(data)
-                            .map_err(|e| format!("Failed to parse OpenObserve result: {}", e))
-                    } else {
-                        Err("No data in MCP response".to_string())
-                    }
-                } else {
-                    Err(response
-                        .error
-                        .unwrap_or_else(|| "Unknown MCP error".to_string()))
-                }
-            }
+            Ok(data) => serde_json::from_value(data)
+                .map_err(|e| format!("Failed to parse OpenObserve result: {}", e)),
             Err(e) => {
                 warn!("MCP OpenObserve unavailable: {}", e);
                 Err(format!("OpenObserve MCP server unavailable: {}", e))
@@ -456,18 +442,10 @@ impl McpService {
         let params = serde_json::json!({});
 
         match self
-            .request(&self.config.netbox_url, "get_inventory_summary", params)
+            .call_tool(&self.config.netbox_url, "get_inventory_summary", params)
             .await
         {
-            Ok(response) => {
-                if response.success {
-                    Ok(response.data.unwrap_or(serde_json::json!({})))
-                } else {
-                    Err(response
-                        .error
-                        .unwrap_or_else(|| "Unknown MCP error".to_string()))
-                }
-            }
+            Ok(data) => Ok(data),
             Err(e) => {
                 warn!("MCP Netbox unavailable: {}", e);
                 // Fallback: return empty data or error
@@ -479,5 +457,164 @@ impl McpService {
                 }))
             }
         }
+    }
+}
+
+/// Parse the first JSON-RPC response from an SSE (`text/event-stream`) payload.
+fn parse_sse_jsonrpc_response(body: &str) -> Result<JsonRpcResponse, String> {
+    for line in body.lines() {
+        let trimmed = line.trim();
+        if let Some(data) = trimmed.strip_prefix("data:") {
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            if let Ok(resp) = serde_json::from_str::<JsonRpcResponse>(data) {
+                return Ok(resp);
+            }
+        }
+    }
+    Err("No valid JSON-RPC response found in SSE stream".to_string())
+}
+
+/// Extract structured JSON payload from an MCP `tools/call` result.
+fn extract_mcp_tool_payload(result: serde_json::Value) -> Result<serde_json::Value, String> {
+    if result.get("isError").and_then(|v| v.as_bool()) == Some(true) {
+        let err_msg = result
+            .get("content")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|item| item.get("text"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("MCP tool returned an error");
+        return Err(err_msg.to_string());
+    }
+
+    if let Some(structured) = result.get("structuredContent") {
+        if !structured.is_null() {
+            return Ok(structured.clone());
+        }
+    }
+
+    if let Some(text) = result
+        .get("content")
+        .and_then(|c| c.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|item| item.get("text"))
+        .and_then(|t| t.as_str())
+    {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
+            return Ok(parsed);
+        }
+        return Ok(serde_json::Value::String(text.to_string()));
+    }
+
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{routing::post, Json, Router};
+    use serde_json::json;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn call_tool_sends_jsonrpc_2_0_and_parses_mcp_content() {
+        let app = Router::new().route(
+            "/mcp",
+            post(|Json(req): Json<serde_json::Value>| async move {
+                assert_eq!(req["jsonrpc"], "2.0");
+                assert_eq!(req["method"], "tools/call");
+                assert!(req["id"].is_number());
+                assert_eq!(req["params"]["name"], "list_resources");
+                assert_eq!(req["params"]["arguments"]["namespace"], "default");
+
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": req["id"],
+                    "result": {
+                        "content": [{
+                            "type": "text",
+                            "text": serde_json::to_string(&json!({
+                                "deployments": 3,
+                                "statefulsets": 1,
+                                "daemonsets": 2,
+                                "services": 4,
+                                "configmaps": 5,
+                                "secrets": 6
+                            })).unwrap()
+                        }],
+                        "isError": false
+                    }
+                }))
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let config = McpConfig {
+            kubernetes_url: format!("http://{}/mcp", addr),
+            ..McpConfig::default()
+        };
+        let cache = std::sync::Arc::new(crate::AdvancedCache::new(std::time::Duration::from_secs(
+            60,
+        )));
+        let svc = McpService::with_config(config, None, cache);
+
+        let summary = svc.get_k8s_resources(Some("default")).await.unwrap();
+        assert_eq!(summary.deployments, 3);
+        assert_eq!(summary.statefulsets, 1);
+        assert_eq!(summary.services, 4);
+    }
+
+    #[tokio::test]
+    async fn call_tool_returns_err_on_jsonrpc_error_and_is_error() {
+        let app = Router::new().route(
+            "/mcp",
+            post(|Json(req): Json<serde_json::Value>| async move {
+                if req["params"]["name"] == "err_rpc" {
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "error": { "code": -32601, "message": "Method not found" }
+                    }))
+                } else {
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "result": {
+                            "content": [{ "type": "text", "text": "Tool execution failed" }],
+                            "isError": true
+                        }
+                    }))
+                }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let cache = std::sync::Arc::new(crate::AdvancedCache::new(std::time::Duration::from_secs(
+            60,
+        )));
+        let svc = McpService::with_config(McpConfig::default(), None, cache);
+        let url = format!("http://{}/mcp", addr);
+
+        let err1 = svc.call_tool(&url, "err_rpc", json!({})).await.unwrap_err();
+        assert!(err1.contains("-32601"));
+
+        let err2 = svc
+            .call_tool(&url, "err_tool", json!({}))
+            .await
+            .unwrap_err();
+        assert!(err2.contains("Tool execution failed"));
     }
 }
