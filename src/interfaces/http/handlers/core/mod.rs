@@ -8,6 +8,7 @@ pub mod doctor;
 pub mod health;
 pub mod llm;
 pub mod mcp;
+pub mod mcp_server;
 
 pub mod metrics;
 pub mod prometheus;
@@ -25,6 +26,7 @@ pub use doctor::*;
 pub use health::*;
 pub use llm::*;
 pub use mcp::*;
+pub use mcp_server::*;
 pub use metrics::metrics_handler as core_metrics_handler;
 pub use prometheus::*;
 pub use section9::*;
