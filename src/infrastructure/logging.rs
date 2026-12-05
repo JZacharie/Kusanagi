@@ -6,6 +6,13 @@ use tracing::info;
 
 /// Setup logging with file appender and rotation
 pub fn setup_logging() -> Result<()> {
+    let guard = setup_logging_with_telemetry()?;
+    std::mem::forget(guard);
+    Ok(())
+}
+
+/// Setup logging with file appender, rotation, and optional OpenTelemetry OTLP layer
+pub fn setup_logging_with_telemetry() -> Result<crate::infrastructure::telemetry::TelemetryGuard> {
     // Use /tmp as it's usually writable in containers, or allow override
     let log_dir_env =
         std::env::var("KUSANAGI_LOG_DIR").unwrap_or_else(|_| "/tmp/kusanagi-logs".to_string());
@@ -118,12 +125,16 @@ pub fn setup_logging() -> Result<()> {
             .with_ansi(false)
     });
 
+    let (telemetry_guard, otel_tracer) = crate::infrastructure::telemetry::init_opentelemetry();
+    let otel_layer = otel_tracer.map(|tracer| tracing_opentelemetry::layer().with_tracer(tracer));
+
     tracing_subscriber::registry()
         .with(env_filter)
         .with(stdout_layer)
         .with(file_layer)
+        .with(otel_layer)
         .init();
 
     info!("✅ Logging initialized");
-    Ok(())
+    Ok(telemetry_guard)
 }

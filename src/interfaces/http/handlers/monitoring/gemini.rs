@@ -61,7 +61,9 @@ async fn fetch_gemini_all_metrics(
 
         // Check if any model has quota issues
         let has_quota_warnings = model_summaries.iter().any(|m| {
-            m.get("quota_exceeded").and_then(|v| v.as_bool()).unwrap_or(false)
+            m.get("quota_exceeded")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
                 || m.get("rate_limit_remaining")
                     .and_then(|v| v.as_i64())
                     .map(|r| r < 100)
@@ -81,12 +83,12 @@ async fn fetch_gemini_all_metrics(
     Ok(json!(result))
 }
 
-async fn fetch_gemini_models(
-    state: &AppState,
-    api_key: &str,
-) -> Result<serde_json::Value, String> {
+async fn fetch_gemini_models(state: &AppState, api_key: &str) -> Result<serde_json::Value, String> {
     // Google Generative Language API - list models
-    let url = format!("https://generativelanguage.googleapis.com/v1beta/models?key={}", api_key);
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models?key={}",
+        api_key
+    );
 
     let response = state
         .http_client
@@ -125,7 +127,11 @@ async fn fetch_gemini_quota(
 
 fn extract_model_summary(model: &serde_json::Value) -> Option<serde_json::Value> {
     let name = model.get("name")?.as_str()?.to_string();
-    let display_name = model.get("display_name")?.as_str().unwrap_or("").to_string();
+    let display_name = model
+        .get("display_name")?
+        .as_str()
+        .unwrap_or("")
+        .to_string();
     let description = model.get("description")?.as_str().unwrap_or("").to_string();
     let input_token_limit = model.get("input_token_limit")?.as_i64()?;
     let output_token_limit = model.get("output_token_limit")?.as_i64()?;

@@ -33,6 +33,7 @@ pub struct AppState {
     >,
     pub namespace: String,
     pub briefing_cache: crate::domain::services::section9_service::BriefingCache,
+    pub snapshot_repository: Arc<dyn crate::domain::ports::SnapshotRepository>,
 }
 
 impl AppState {
@@ -163,6 +164,9 @@ impl AppState {
             ),
         );
 
+        let snapshot_repository =
+            crate::infrastructure::repositories::create_snapshot_repository().await;
+
         Ok(Self {
             k8s_cache,
             argocd_cache,
@@ -188,6 +192,7 @@ impl AppState {
             ws_broadcast,
             namespace,
             briefing_cache: crate::domain::services::section9_service::new_briefing_cache(),
+            snapshot_repository,
         })
     }
 }

@@ -91,11 +91,13 @@ mod business;
 pub mod kubernetes;
 
 pub mod a2ui_repository;
+pub mod snapshot_repository;
 
 pub use business::CloudflareRepository;
 
 pub use a2ui_repository::A2UIRepository;
 pub use kubernetes::KubernetesRepository;
+pub use snapshot_repository::SnapshotRepository;
 
 // ==================== Transcription Ports ====================
 #[async_trait]

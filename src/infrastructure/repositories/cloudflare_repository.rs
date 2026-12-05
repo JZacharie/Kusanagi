@@ -162,7 +162,10 @@ impl CloudflareRepository for CloudflareRepositoryImpl {
                     info!("Serving stale cached analytics after connection error");
                     return Ok(data.clone());
                 }
-                return Err(KusanagiError::external_service(format!("Cloudflare API error: {}", e)));
+                return Err(KusanagiError::external_service(format!(
+                    "Cloudflare API error: {}",
+                    e
+                )));
             }
         };
 
@@ -175,13 +178,19 @@ impl CloudflareRepository for CloudflareRepositoryImpl {
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
                 let mut cooldown_write = self.cooldown_until.write().await;
                 *cooldown_write = Some(Instant::now() + Duration::from_secs(900));
-                info!("Entering 15-minute Cloudflare cooldown due to HTTP {}", status);
+                info!(
+                    "Entering 15-minute Cloudflare cooldown due to HTTP {}",
+                    status
+                );
             }
 
             // If we have stale cache, serve it gracefully
             let cache_read = self.cache.read().await;
             if let Some((_, ref data)) = *cache_read {
-                info!("Serving stale cached analytics after Cloudflare HTTP {}", status);
+                info!(
+                    "Serving stale cached analytics after Cloudflare HTTP {}",
+                    status
+                );
                 return Ok(data.clone());
             }
 

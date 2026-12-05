@@ -32,3 +32,8 @@ pub use mqtt_notification_repository::MqttNotificationRepository;
 
 pub mod mock;
 pub use mock::{MockClusterRepository, NoOpBackupRepository};
+
+pub mod snapshot_repository;
+pub use snapshot_repository::{
+    create_snapshot_repository, InMemorySnapshotRepository, PostgresSnapshotRepository,
+};

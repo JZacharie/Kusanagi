@@ -2,14 +2,65 @@
 //!
 //! - `GET /api/agent/briefing` (Issue #182)
 //! - `GET /api/section9/status` (Issue #185)
+//! - `GET /api/k8s/gpu/recommendation` & `POST /api/k8s/gpu/recommendation/trigger` (Issue #184, #193)
+//! - `GET / POST /api/section9/snapshots` & `GET /api/section9/snapshots/compare` (Issue #193)
 
-use axum::{extract::State, response::IntoResponse, Json};
+use axum::{
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use serde_json::json;
 
 use crate::domain::services::section9_service::{
-    get_agent_briefing, get_gpu_recommendation, get_section9_status, DEFAULT_AMARAKI_URL,
-    DEFAULT_MNEMOSYNE_URL,
+    capture_operations_snapshot, compare_operations_snapshots, get_agent_briefing,
+    get_gpu_recommendation_with_options, get_section9_status, list_operations_snapshots,
+    DEFAULT_AMARAKI_URL, DEFAULT_MNEMOSYNE_URL,
+};
+use crate::interfaces::http::middleware::telemetry::{
+    AIDLC_BOLT_ID_HEADER, AIDLC_WORKFLOW_ID_HEADER,
 };
 use crate::state::AppState;
+
+/// Query parameters for `GET /api/k8s/gpu/recommendation`.
+#[derive(Debug, Deserialize, Default)]
+pub struct GpuRecommendationQuery {
+    pub trigger: Option<bool>,
+}
+
+/// Request body for `POST /api/section9/snapshots`.
+#[derive(Debug, Deserialize, Default)]
+pub struct CreateSnapshotRequest {
+    pub snapshot_type: Option<String>,
+    pub workflow_id: Option<String>,
+    pub bolt_id: Option<String>,
+}
+
+/// Query parameters for `GET /api/section9/snapshots`.
+#[derive(Debug, Deserialize, Default)]
+pub struct ListSnapshotsQuery {
+    pub limit: Option<usize>,
+    pub workflow_id: Option<String>,
+    pub snapshot_type: Option<String>,
+}
+
+/// Query parameters for `GET /api/section9/snapshots/compare`.
+#[derive(Debug, Deserialize, Default)]
+pub struct CompareSnapshotsQuery {
+    pub pre: Option<String>,
+    pub post: Option<String>,
+}
+
+fn header_opt(headers: &HeaderMap, primary: &str, fallback: &str) -> Option<String> {
+    headers
+        .get(primary)
+        .or_else(|| headers.get(fallback))
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
 
 /// Unified agent briefing endpoint (`GET /api/agent/briefing`)
 #[utoipa::path(
@@ -25,7 +76,7 @@ pub async fn agent_briefing_handler(State(state): State<AppState>) -> impl IntoR
     Json(briefing)
 }
 
-/// GPU model evolution recommendation endpoint (`GET /api/k8s/gpu/recommendation`, Issue #184)
+/// GPU model evolution recommendation endpoint (`GET /api/k8s/gpu/recommendation`, Issue #184, #193)
 #[utoipa::path(
     get,
     path = "/api/k8s/gpu/recommendation",
@@ -34,8 +85,36 @@ pub async fn agent_briefing_handler(State(state): State<AppState>) -> impl IntoR
     ),
     tag = "section9"
 )]
-pub async fn gpu_recommendation_handler(State(state): State<AppState>) -> impl IntoResponse {
-    let rec = get_gpu_recommendation(&state).await;
+pub async fn gpu_recommendation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<GpuRecommendationQuery>,
+) -> impl IntoResponse {
+    let auto_trigger = std::env::var("GPU_AUTO_TRIGGER_BOLT")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    let trigger = query.trigger.unwrap_or(auto_trigger);
+    let workflow_id = header_opt(&headers, AIDLC_WORKFLOW_ID_HEADER, "aidlc-workflow-id");
+
+    let rec = get_gpu_recommendation_with_options(&state, trigger, workflow_id.as_deref()).await;
+    Json(rec)
+}
+
+/// Trigger a governed Amaraki Construction/GitOps Bolt from GPU recommendation (`POST /api/k8s/gpu/recommendation/trigger`, Issue #193)
+#[utoipa::path(
+    post,
+    path = "/api/k8s/gpu/recommendation/trigger",
+    responses(
+        (status = 200, description = "Evaluates GPU recommendation and triggers governed Amaraki Bolt when required")
+    ),
+    tag = "section9"
+)]
+pub async fn trigger_gpu_recommendation_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let workflow_id = header_opt(&headers, AIDLC_WORKFLOW_ID_HEADER, "aidlc-workflow-id");
+    let rec = get_gpu_recommendation_with_options(&state, true, workflow_id.as_deref()).await;
     Json(rec)
 }
 
@@ -66,4 +145,74 @@ pub async fn section9_status_handler(State(state): State<AppState>) -> impl Into
     .await;
 
     Json(status)
+}
+
+/// List persisted Operations / drift snapshots (`GET /api/section9/snapshots`, Issue #193)
+pub async fn list_snapshots_handler(
+    State(state): State<AppState>,
+    Query(query): Query<ListSnapshotsQuery>,
+) -> impl IntoResponse {
+    let limit = query.limit.unwrap_or(20).clamp(1, 500);
+    match list_operations_snapshots(
+        &state,
+        limit,
+        query.workflow_id.as_deref(),
+        query.snapshot_type.as_deref(),
+    )
+    .await
+    {
+        Ok(snapshots) => (
+            StatusCode::OK,
+            Json(json!({
+                "backend": state.snapshot_repository.backend_name(),
+                "count": snapshots.len(),
+                "snapshots": snapshots,
+            })),
+        ),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        ),
+    }
+}
+
+/// Capture and persist an Operations / drift snapshot (`POST /api/section9/snapshots`, Issue #193)
+pub async fn create_snapshot_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    payload: Option<Json<CreateSnapshotRequest>>,
+) -> impl IntoResponse {
+    let body = payload.map(|Json(b)| b).unwrap_or_default();
+    let snapshot_type = body.snapshot_type.unwrap_or_else(|| "manual".to_string());
+    let workflow_id = body
+        .workflow_id
+        .or_else(|| header_opt(&headers, AIDLC_WORKFLOW_ID_HEADER, "aidlc-workflow-id"));
+    let bolt_id = body
+        .bolt_id
+        .or_else(|| header_opt(&headers, AIDLC_BOLT_ID_HEADER, "aidlc-bolt-id"));
+
+    match capture_operations_snapshot(&state, &snapshot_type, workflow_id, bolt_id).await {
+        Ok(snapshot) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "backend": state.snapshot_repository.backend_name(),
+                "snapshot": snapshot,
+            })),
+        ),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": err })),
+        ),
+    }
+}
+
+/// Compare two Operations / drift snapshots (`GET /api/section9/snapshots/compare`, Issue #193)
+pub async fn compare_snapshots_handler(
+    State(state): State<AppState>,
+    Query(query): Query<CompareSnapshotsQuery>,
+) -> impl IntoResponse {
+    match compare_operations_snapshots(&state, query.pre.as_deref(), query.post.as_deref()).await {
+        Ok(diff) => (StatusCode::OK, Json(json!(diff))),
+        Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))),
+    }
 }
