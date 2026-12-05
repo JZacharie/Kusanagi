@@ -68,6 +68,10 @@ fn configure_cors() -> CorsLayer {
         HeaderName::from_static("x-dry-run"),
         HeaderName::from_static("x-actor"),
         HeaderName::from_static("mcp-session-id"),
+        HeaderName::from_static("traceparent"),
+        HeaderName::from_static("tracestate"),
+        HeaderName::from_static("x-aidlc-workflow-id"),
+        HeaderName::from_static("x-aidlc-bolt-id"),
     ];
 
     let origins: Vec<axum::http::HeaderValue> = std::env::var("KUSANAGI_CORS_ORIGINS")
@@ -236,12 +240,24 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/api/a2ui/message", post(post_a2ui_message_handler))
         .route("/api/a2ui/surface/{id}", get(get_a2ui_surface_handler))
         .route("/api/a2ui/data/{id}", get(get_a2ui_data_handler))
-        // Section 9 routes (Wave 2 — #182, #185 & Wave 3 — #184)
+        // Section 9 routes (Wave 2 — #182, #185, Wave 3 — #184, AI-DLC — #193)
         .route("/api/agent/briefing", get(agent_briefing_handler))
         .route("/api/section9/status", get(section9_status_handler))
         .route(
+            "/api/section9/snapshots",
+            get(list_snapshots_handler).post(create_snapshot_handler),
+        )
+        .route(
+            "/api/section9/snapshots/compare",
+            get(compare_snapshots_handler),
+        )
+        .route(
             "/api/k8s/gpu/recommendation",
             get(gpu_recommendation_handler),
+        )
+        .route(
+            "/api/k8s/gpu/recommendation/trigger",
+            post(trigger_gpu_recommendation_handler),
         )
         // Apply rate limiting specifically to these routes
         .layer(GovernorLayer::new(governor_conf.clone()))
@@ -332,6 +348,9 @@ pub fn configure_routes(state: AppState) -> Router {
         .layer(configure_cors())
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(
+            crate::interfaces::http::middleware::telemetry::trace_context_middleware,
+        ))
         // State (must be last)
         .with_state(state)
 }

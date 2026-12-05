@@ -183,14 +183,23 @@ impl SecurityRepositoryImpl {
             .as_ref()
             .ok_or_else(|| KusanagiError::external_service("Kubernetes client not available"))?;
 
-        let gvk = kube::api::GroupVersionKind::gvk("aquasecurity.github.io", "v1alpha1", "VulnerabilityReport");
+        let gvk = kube::api::GroupVersionKind::gvk(
+            "aquasecurity.github.io",
+            "v1alpha1",
+            "VulnerabilityReport",
+        );
         let ar = kube::discovery::ApiResource::from_gvk(&gvk);
         let api: Api<kube::api::DynamicObject> = Api::all_with(client.as_ref().clone(), &ar);
 
         let list = api
             .list(&kube::api::ListParams::default())
             .await
-            .map_err(|e| KusanagiError::external_service(format!("Failed to list VulnerabilityReports: {}", e)))?;
+            .map_err(|e| {
+                KusanagiError::external_service(format!(
+                    "Failed to list VulnerabilityReports: {}",
+                    e
+                ))
+            })?;
 
         let values: Vec<serde_json::Value> = list
             .items
@@ -202,9 +211,17 @@ impl SecurityRepositoryImpl {
     }
 
     /// Fetch a single VulnerabilityReport CRD from Kubernetes
-    async fn fetch_vulnerability_report_from_k8s(&self, category: &str, name: &str) -> Option<serde_json::Value> {
+    async fn fetch_vulnerability_report_from_k8s(
+        &self,
+        category: &str,
+        name: &str,
+    ) -> Option<serde_json::Value> {
         let client = self.kube_client.as_ref()?;
-        let gvk = kube::api::GroupVersionKind::gvk("aquasecurity.github.io", "v1alpha1", "VulnerabilityReport");
+        let gvk = kube::api::GroupVersionKind::gvk(
+            "aquasecurity.github.io",
+            "v1alpha1",
+            "VulnerabilityReport",
+        );
         let ar = kube::discovery::ApiResource::from_gvk(&gvk);
 
         let (ns, report_name) = if name.contains('/') {
@@ -215,18 +232,26 @@ impl SecurityRepositoryImpl {
         } else {
             let api: Api<kube::api::DynamicObject> = Api::all_with(client.as_ref().clone(), &ar);
             if let Ok(list) = api.list(&kube::api::ListParams::default()).await {
-                if let Some(item) = list.items.into_iter().find(|i| i.metadata.name.as_deref() == Some(name)) {
+                if let Some(item) = list
+                    .items
+                    .into_iter()
+                    .find(|i| i.metadata.name.as_deref() == Some(name))
+                {
                     return serde_json::to_value(item).ok();
                 }
             }
             return None;
         };
 
-        let api: Api<kube::api::DynamicObject> = Api::namespaced_with(client.as_ref().clone(), ns, &ar);
+        let api: Api<kube::api::DynamicObject> =
+            Api::namespaced_with(client.as_ref().clone(), ns, &ar);
         match api.get(report_name).await {
             Ok(item) => serde_json::to_value(item).ok(),
             Err(e) => {
-                debug!("Failed to get VulnerabilityReport {}/{}: {}", ns, report_name, e);
+                debug!(
+                    "Failed to get VulnerabilityReport {}/{}: {}",
+                    ns, report_name, e
+                );
                 None
             }
         }
@@ -478,7 +503,10 @@ impl SecurityRepository for SecurityRepositoryImpl {
         // Fallback 2: fetch live VulnerabilityReport CRDs directly from Kubernetes API
         match self.fetch_vulnerability_reports_from_k8s().await {
             Ok(k8s_reports) if !k8s_reports.is_empty() => {
-                info!("Fetched {} live VulnerabilityReports from Kubernetes", k8s_reports.len());
+                info!(
+                    "Fetched {} live VulnerabilityReports from Kubernetes",
+                    k8s_reports.len()
+                );
                 let total_reports = k8s_reports.len();
                 let mut total_vulns = 0usize;
                 let mut critical = 0usize;
@@ -488,7 +516,9 @@ impl SecurityRepository for SecurityRepositoryImpl {
                 let mut report_keys = Vec::new();
 
                 for report in &k8s_reports {
-                    let ns = report["metadata"]["namespace"].as_str().unwrap_or("default");
+                    let ns = report["metadata"]["namespace"]
+                        .as_str()
+                        .unwrap_or("default");
                     let name = report["metadata"]["name"].as_str().unwrap_or("");
                     if !name.is_empty() {
                         report_keys.push(format!("vulnerability_reports/{}/{}", ns, name));
@@ -516,7 +546,10 @@ impl SecurityRepository for SecurityRepositoryImpl {
                 debug!("No VulnerabilityReports found in Kubernetes");
             }
             Err(e) => {
-                warn!("Failed to fetch VulnerabilityReports from Kubernetes: {}", e);
+                warn!(
+                    "Failed to fetch VulnerabilityReports from Kubernetes: {}",
+                    e
+                );
             }
         }
 
@@ -572,9 +605,7 @@ impl SecurityRepository for SecurityRepositoryImpl {
             let keys: Vec<String> = report_list
                 .into_iter()
                 .filter(|(cat, _)| cat == "vulnerability_reports")
-                .flat_map(|(cat, files)| {
-                    files.into_iter().map(move |f| format!("{}/{}", cat, f))
-                })
+                .flat_map(|(cat, files)| files.into_iter().map(move |f| format!("{}/{}", cat, f)))
                 .collect();
             if !keys.is_empty() {
                 return Ok(keys);
@@ -617,7 +648,10 @@ impl SecurityRepository for SecurityRepositoryImpl {
             Ok(report) => report,
             Err(e) => {
                 // Fallback 2: fetch from Kubernetes
-                if let Some(k8s_report) = self.fetch_vulnerability_report_from_k8s(category, name).await {
+                if let Some(k8s_report) = self
+                    .fetch_vulnerability_report_from_k8s(category, name)
+                    .await
+                {
                     k8s_report
                 } else {
                     warn!(

@@ -94,7 +94,7 @@ pub struct BriefingResponse {
     pub home_assistant: Option<Value>,
 }
 
-/// GPU recommendation response for `GET /api/k8s/gpu/recommendation` (Issue #184).
+/// GPU recommendation response for `GET /api/k8s/gpu/recommendation` (Issue #184, #193).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GpuRecommendationResponse {
     pub timestamp: String,
@@ -105,6 +105,21 @@ pub struct GpuRecommendationResponse {
     pub avg_utilization_pct: f64,
     pub max_temperature_c: f64,
     pub nodes_count: usize,
+    #[serde(default)]
+    pub gitops_pr_required: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub amaraki_bolt: Option<AmarakiBoltTriggerResult>,
+}
+
+/// Result of triggering a governed Construction/GitOps Bolt in Amaraki (Issue #193).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AmarakiBoltTriggerResult {
+    pub triggered: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub bolt_id: Option<String>,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub error: Option<String>,
 }
 
 /// Section 9 dashboard status response for `GET /api/section9/status`.
@@ -155,6 +170,7 @@ pub async fn register_once(
     if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
         req = req.bearer_auth(key);
     }
+    req = crate::infrastructure::telemetry::inject_trace_context(req);
 
     let resp = req
         .send()
@@ -367,7 +383,90 @@ pub async fn get_agent_briefing_with_ttl(state: &AppState, ttl: Duration) -> Bri
         *guard = Some((Instant::now(), briefing.clone()));
     }
 
+    let snapshot = crate::domain::ports::snapshot_repository::OperationsSnapshot {
+        id: uuid::Uuid::new_v4().to_string(),
+        created_at: briefing.timestamp.clone(),
+        snapshot_type: "briefing".to_string(),
+        workflow_id: None,
+        bolt_id: None,
+        briefing: briefing.clone(),
+    };
+    if let Err(err) = state.snapshot_repository.save_snapshot(&snapshot).await {
+        tracing::warn!("Briefing: Failed to persist Operations snapshot: {}", err);
+    }
+
     briefing
+}
+
+/// Capture and persist an explicit Operations snapshot (e.g. `pre_deploy`, `post_deploy`, `drift`).
+pub async fn capture_operations_snapshot(
+    state: &AppState,
+    snapshot_type: &str,
+    workflow_id: Option<String>,
+    bolt_id: Option<String>,
+) -> Result<crate::domain::ports::snapshot_repository::OperationsSnapshot, String> {
+    // Force fresh collection by bypassing TTL (Duration::ZERO)
+    let briefing = get_agent_briefing_with_ttl(state, Duration::ZERO).await;
+    let snapshot = crate::domain::ports::snapshot_repository::OperationsSnapshot {
+        id: uuid::Uuid::new_v4().to_string(),
+        created_at: briefing.timestamp.clone(),
+        snapshot_type: snapshot_type.to_string(),
+        workflow_id,
+        bolt_id,
+        briefing,
+    };
+    state.snapshot_repository.save_snapshot(&snapshot).await?;
+    Ok(snapshot)
+}
+
+/// List persisted Operations snapshots ordered newest-first.
+pub async fn list_operations_snapshots(
+    state: &AppState,
+    limit: usize,
+    workflow_id: Option<&str>,
+    snapshot_type: Option<&str>,
+) -> Result<Vec<crate::domain::ports::snapshot_repository::OperationsSnapshot>, String> {
+    state
+        .snapshot_repository
+        .list_snapshots(limit, workflow_id, snapshot_type)
+        .await
+}
+
+/// Compare two Operations snapshots (or the two most recent snapshots if IDs are omitted).
+pub async fn compare_operations_snapshots(
+    state: &AppState,
+    pre_id: Option<&str>,
+    post_id: Option<&str>,
+) -> Result<crate::domain::ports::snapshot_repository::SnapshotDiff, String> {
+    let (pre, post) = match (pre_id, post_id) {
+        (Some(pre_id), Some(post_id)) => {
+            let pre = state
+                .snapshot_repository
+                .get_snapshot(pre_id)
+                .await?
+                .ok_or_else(|| format!("Pre-snapshot '{}' not found", pre_id))?;
+            let post = state
+                .snapshot_repository
+                .get_snapshot(post_id)
+                .await?
+                .ok_or_else(|| format!("Post-snapshot '{}' not found", post_id))?;
+            (pre, post)
+        }
+        _ => {
+            let recent = state
+                .snapshot_repository
+                .list_snapshots(2, None, None)
+                .await?;
+            if recent.len() < 2 {
+                return Err(
+                    "At least 2 persisted snapshots are required for comparison".to_string()
+                );
+            }
+            (recent[1].clone(), recent[0].clone())
+        }
+    };
+
+    Ok(crate::domain::ports::snapshot_repository::compute_snapshot_diff(&pre, &post))
 }
 
 async fn collect_gpu_briefing(state: &AppState) -> GpuBriefing {
@@ -528,6 +627,7 @@ async fn fetch_json_with_auth(
     if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
         req = req.bearer_auth(key);
     }
+    req = crate::infrastructure::telemetry::inject_trace_context(req);
 
     let resp = req.send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
@@ -620,6 +720,11 @@ pub fn evaluate_gpu_recommendation(
         )
     };
 
+    let gitops_pr_required = matches!(
+        action.as_str(),
+        "LOAD_MODEL" | "UNLOAD_IDLE_MODEL" | "SCALE_DOWN_THERMAL"
+    );
+
     GpuRecommendationResponse {
         timestamp: chrono::Utc::now().to_rfc3339(),
         action,
@@ -629,11 +734,101 @@ pub fn evaluate_gpu_recommendation(
         avg_utilization_pct,
         max_temperature_c: max_temp,
         nodes_count,
+        gitops_pr_required,
+        amaraki_bolt: None,
     }
 }
 
-/// Collect live GPU metrics and compute model evolution recommendation (`GET /api/k8s/gpu/recommendation`).
-pub async fn get_gpu_recommendation(state: &AppState) -> GpuRecommendationResponse {
+/// Trigger a governed Construction/GitOps Bolt in Amaraki for an actionable GPU recommendation.
+pub async fn trigger_amaraki_gpu_bolt(
+    client: &reqwest::Client,
+    amaraki_url: &str,
+    api_key: Option<&str>,
+    rec: &GpuRecommendationResponse,
+    workflow_id: Option<&str>,
+) -> AmarakiBoltTriggerResult {
+    if !rec.gitops_pr_required {
+        return AmarakiBoltTriggerResult {
+            triggered: false,
+            bolt_id: None,
+            status: "skipped_no_action_required".to_string(),
+            error: None,
+        };
+    }
+
+    let endpoint = format!("{}/api/bolts", amaraki_url.trim_end_matches('/'));
+    let body = json!({
+        "source": "kusanagi",
+        "kind": "construction_gitops",
+        "domain": "gpu_model_evolution",
+        "action": rec.action,
+        "reason": rec.reason,
+        "workflow_id": workflow_id,
+        "telemetry": {
+            "free_vram_gb": rec.free_vram_gb,
+            "total_vram_gb": rec.total_vram_gb,
+            "avg_utilization_pct": rec.avg_utilization_pct,
+            "max_temperature_c": rec.max_temperature_c,
+            "nodes_count": rec.nodes_count,
+        }
+    });
+
+    let mut req = client
+        .post(&endpoint)
+        .timeout(Duration::from_secs(10))
+        .json(&body);
+    if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
+        req = req.bearer_auth(key);
+    }
+    if let Some(wf) = workflow_id {
+        req = req.header("x-aidlc-workflow-id", wf);
+    }
+    req = crate::infrastructure::telemetry::inject_trace_context(req);
+
+    match req.send().await {
+        Ok(resp) if resp.status().is_success() => {
+            let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+            let bolt_id = val
+                .get("bolt_id")
+                .or_else(|| val.get("id"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            AmarakiBoltTriggerResult {
+                triggered: true,
+                bolt_id,
+                status: "triggered".to_string(),
+                error: None,
+            }
+        }
+        Ok(resp) => {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            tracing::warn!("Amaraki GPU Bolt trigger failed ({}): {}", status, err_body);
+            AmarakiBoltTriggerResult {
+                triggered: false,
+                bolt_id: None,
+                status: "failed".to_string(),
+                error: Some(format!("HTTP {}: {}", status, err_body)),
+            }
+        }
+        Err(err) => {
+            tracing::warn!("Amaraki GPU Bolt trigger request error: {}", err);
+            AmarakiBoltTriggerResult {
+                triggered: false,
+                bolt_id: None,
+                status: "unavailable".to_string(),
+                error: Some(err.to_string()),
+            }
+        }
+    }
+}
+
+/// Collect live GPU metrics, compute recommendation, and optionally trigger an Amaraki Bolt.
+pub async fn get_gpu_recommendation_with_options(
+    state: &AppState,
+    trigger_bolt: bool,
+    workflow_id: Option<&str>,
+) -> GpuRecommendationResponse {
     let gpu = collect_gpu_briefing(state).await;
     let min_free_vram_gb = std::env::var("GPU_LOAD_VRAM_MIN_GB")
         .ok()
@@ -648,7 +843,33 @@ pub async fn get_gpu_recommendation(state: &AppState) -> GpuRecommendationRespon
         .and_then(|v| v.parse::<f64>().ok())
         .unwrap_or(82.0);
 
-    evaluate_gpu_recommendation(&gpu, min_free_vram_gb, max_unload_util_pct, high_temp_c)
+    let mut rec =
+        evaluate_gpu_recommendation(&gpu, min_free_vram_gb, max_unload_util_pct, high_temp_c);
+
+    if trigger_bolt && rec.gitops_pr_required {
+        let amaraki_url =
+            std::env::var("AMARAKI_URL").unwrap_or_else(|_| DEFAULT_AMARAKI_URL.to_string());
+        let api_key = std::env::var("AMARAKI_API_KEY").ok();
+        let bolt = trigger_amaraki_gpu_bolt(
+            &state.http_client,
+            &amaraki_url,
+            api_key.as_deref(),
+            &rec,
+            workflow_id,
+        )
+        .await;
+        rec.amaraki_bolt = Some(bolt);
+    }
+
+    rec
+}
+
+/// Collect live GPU metrics and compute model evolution recommendation (`GET /api/k8s/gpu/recommendation`).
+pub async fn get_gpu_recommendation(state: &AppState) -> GpuRecommendationResponse {
+    let auto_trigger = std::env::var("GPU_AUTO_TRIGGER_BOLT")
+        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        .unwrap_or(false);
+    get_gpu_recommendation_with_options(state, auto_trigger, None).await
 }
 
 #[cfg(test)]
@@ -670,6 +891,7 @@ mod tests {
         };
         let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
         assert_eq!(rec.action, "LOAD_MODEL");
+        assert!(rec.gitops_pr_required);
         assert_eq!(rec.free_vram_gb, 12.0);
     }
 
@@ -686,6 +908,7 @@ mod tests {
         };
         let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
         assert_eq!(rec.action, "SCALE_DOWN_THERMAL");
+        assert!(rec.gitops_pr_required);
     }
 
     #[test]
@@ -693,6 +916,7 @@ mod tests {
         let gpu = GpuBriefing::default();
         let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
         assert_eq!(rec.action, "NO_GPU_TELEMETRY");
+        assert!(!rec.gitops_pr_required);
         assert_eq!(rec.nodes_count, 0);
         assert_eq!(rec.avg_utilization_pct, 0.0);
         assert_eq!(rec.free_vram_gb, 0.0);
@@ -711,6 +935,7 @@ mod tests {
         };
         let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
         assert_eq!(rec.action, "UNLOAD_IDLE_MODEL");
+        assert!(rec.gitops_pr_required);
         assert_eq!(rec.free_vram_gb, 4.0);
     }
 
@@ -727,6 +952,62 @@ mod tests {
         };
         let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
         assert_eq!(rec.action, "KEEP");
+        assert!(!rec.gitops_pr_required);
+    }
+
+    #[tokio::test]
+    async fn trigger_amaraki_gpu_bolt_skips_when_not_required() {
+        let gpu = GpuBriefing::default();
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        let client = reqwest::Client::new();
+        let res =
+            trigger_amaraki_gpu_bolt(&client, "http://127.0.0.1:9", None, &rec, Some("wf-193"))
+                .await;
+        assert!(!res.triggered);
+        assert_eq!(res.status, "skipped_no_action_required");
+    }
+
+    #[tokio::test]
+    async fn trigger_amaraki_gpu_bolt_posts_to_amaraki() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let body = r#"{"bolt_id":"bolt-gpu-42","status":"queued"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let gpu = GpuBriefing {
+            nodes: vec![json!({"name": "vm169", "utilization": 20.0, "temperature": 55.0})],
+            total_vram_gb: 16.0,
+            used_vram_gb: 4.0,
+        };
+        let rec = evaluate_gpu_recommendation(&gpu, 6.0, 10.0, 82.0);
+        let client = reqwest::Client::new();
+        let res = trigger_amaraki_gpu_bolt(
+            &client,
+            &format!("http://{}", addr),
+            Some("test-key"),
+            &rec,
+            Some("wf-193"),
+        )
+        .await;
+
+        assert!(res.triggered);
+        assert_eq!(res.bolt_id.as_deref(), Some("bolt-gpu-42"));
+        assert_eq!(res.status, "triggered");
     }
 
     #[test]

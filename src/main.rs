@@ -23,8 +23,8 @@ async fn main() -> anyhow::Result<()> {
         .install_default()
         .expect("Failed to install rustls crypto provider");
 
-    // Setup logging
-    kusanagi::infrastructure::logging::setup_logging()?;
+    // Setup logging & OpenTelemetry OTLP
+    let _telemetry_guard = kusanagi::infrastructure::logging::setup_logging_with_telemetry()?;
 
     let version = env!("CARGO_PKG_VERSION");
     info!("🚀 Kusanagi Axum Migration");
