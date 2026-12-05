@@ -792,7 +792,7 @@ pub async fn get_storage_analysis(client: &reqwest::Client) -> Result<Value, Str
                 if let Some(pos) = volid.find("pvc-") {
                     let pvc_id = format!(
                         "pvc-{}",
-                        &volid[pos + 4..].trim_end_matches(".raw").trim_matches('\'')
+                        volid[pos + 4..].trim_end_matches(".raw").trim_matches('\'')
                     );
                     if all_k8s_pv_names.contains(&pvc_id) {
                         found_k8s_match = true;
