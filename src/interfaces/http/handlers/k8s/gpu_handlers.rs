@@ -30,14 +30,20 @@ pub async fn get_gpu_status_handler(
     State(state): State<AppState>,
     Query(query): Query<GpuQuery>,
 ) -> Response {
-    const CACHE_KEY: &str = "kusanagi_gpu_status";
+    match fetch_gpu_status(&state, query.refresh.unwrap_or(false)).await {
+        Ok(value) => api_success(value),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
 
-    let force_refresh = query.refresh.unwrap_or(false);
+/// Core GPU status logic shared by HTTP and MCP handlers
+pub async fn fetch_gpu_status(state: &AppState, force_refresh: bool) -> Result<Value, String> {
+    const CACHE_KEY: &str = "kusanagi_gpu_status";
 
     if !force_refresh {
         if let Some(cached) = state.general_cache.get(CACHE_KEY).await {
             if let Ok(value) = serde_json::from_str::<Value>(&cached) {
-                return api_success(value);
+                return Ok(value);
             }
         }
     }
@@ -52,15 +58,9 @@ pub async fn get_gpu_status_handler(
     let gpu_metrics_by_node = fetch_dcgm_metrics_by_node(client, &prometheus_url).await;
 
     // 2. Query Kubernetes API for GPU nodes and Pods
-    let kube_client = match Client::try_default().await {
-        Ok(c) => c,
-        Err(e) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to connect to Kubernetes: {}", e),
-            )
-        }
-    };
+    let kube_client = Client::try_default()
+        .await
+        .map_err(|e| format!("Failed to connect to Kubernetes: {}", e))?;
 
     let pods_api: Api<Pod> = Api::all(kube_client.clone());
     let pods_list = match tokio::time::timeout(
@@ -123,7 +123,8 @@ pub async fn get_gpu_status_handler(
                 if let Some(cs_list) = &status.container_statuses {
                     for cs in cs_list {
                         restart_count += cs.restart_count;
-                        if let Some(waiting) = cs.state.as_ref().and_then(|st| st.waiting.as_ref()) {
+                        if let Some(waiting) = cs.state.as_ref().and_then(|st| st.waiting.as_ref())
+                        {
                             if let Some(r) = &waiting.reason {
                                 reason = r.clone();
                             }
@@ -205,8 +206,16 @@ pub async fn get_gpu_status_handler(
     // 4. Query Managed GPU Workloads (e.g., facefusion, llama-cpp, etc.)
     let mut managed_workloads = Vec::new();
     let known_workloads = [
-        ("facefusion", "facefusion", "FaceFusion AI (Face Swap / Video Enhancer)"),
-        ("llama-cpp", "llama-cpp", "Llama.cpp Server (Qwen3.8-27B GGUF)"),
+        (
+            "facefusion",
+            "facefusion",
+            "FaceFusion AI (Face Swap / Video Enhancer)",
+        ),
+        (
+            "llama-cpp",
+            "llama-cpp",
+            "Llama.cpp Server (Qwen3.8-27B GGUF)",
+        ),
     ];
 
     for (ns, name, desc) in known_workloads {
@@ -252,7 +261,7 @@ pub async fn get_gpu_status_handler(
             .await;
     }
 
-    api_success(result)
+    Ok(result)
 }
 
 /// Scale a workload (e.g. facefusion replicas 0 or 1)
@@ -260,15 +269,20 @@ pub async fn scale_workload_handler(
     State(state): State<AppState>,
     axum::Json(payload): axum::Json<ScaleWorkloadRequest>,
 ) -> Response {
-    let kube_client = match Client::try_default().await {
-        Ok(c) => c,
-        Err(e) => {
-            return api_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to connect to Kubernetes: {}", e),
-            )
-        }
-    };
+    match scale_workload(&state, payload).await {
+        Ok(value) => api_success(value),
+        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// Core workload scaling logic shared by HTTP and MCP handlers
+pub async fn scale_workload(
+    state: &AppState,
+    payload: ScaleWorkloadRequest,
+) -> Result<Value, String> {
+    let kube_client = Client::try_default()
+        .await
+        .map_err(|e| format!("Failed to connect to Kubernetes: {}", e))?;
 
     let deployments: Api<Deployment> = Api::namespaced(kube_client, &payload.namespace);
     let patch_json = json!({
@@ -280,23 +294,20 @@ pub async fn scale_workload_handler(
     let patch = Patch::Merge(&patch_json);
     let params = PatchParams::default();
 
-    match deployments.patch(&payload.deployment, &params, &patch).await {
-        Ok(_) => {
-            // Invalidate GPU cache so UI sees update immediately
-            state.general_cache.delete("kusanagi_gpu_status").await;
-            api_success(json!({
-                "success": true,
-                "message": format!(
-                    "Deployment {}/{} scaled to {} replicas",
-                    payload.namespace, payload.deployment, payload.replicas
-                )
-            }))
-        }
-        Err(e) => api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to scale deployment: {}", e),
-        ),
-    }
+    deployments
+        .patch(&payload.deployment, &params, &patch)
+        .await
+        .map_err(|e| format!("Failed to scale deployment: {}", e))?;
+
+    // Invalidate GPU cache so UI sees update immediately
+    state.general_cache.delete("kusanagi_gpu_status").await;
+    Ok(json!({
+        "success": true,
+        "message": format!(
+            "Deployment {}/{} scaled to {} replicas",
+            payload.namespace, payload.deployment, payload.replicas
+        )
+    }))
 }
 
 #[derive(Default, Clone)]
@@ -317,11 +328,26 @@ pub async fn fetch_dcgm_metrics_by_node(
 
     // Queries to fetch DCGM metrics grouped by node or hostname
     let queries = [
-        ("util", "avg(DCGM_FI_DEV_GPU_UTIL) by (kubernetes_node, Hostname, node, hostname, instance)"),
-        ("temp", "avg(DCGM_FI_DEV_GPU_TEMP) by (kubernetes_node, Hostname, node, hostname, instance)"),
-        ("power", "avg(DCGM_FI_DEV_POWER_USAGE) by (kubernetes_node, Hostname, node, hostname, instance)"),
-        ("mem_used", "avg(DCGM_FI_DEV_FB_USED) by (kubernetes_node, Hostname, node, hostname, instance)"),
-        ("mem_free", "avg(DCGM_FI_DEV_FB_FREE) by (kubernetes_node, Hostname, node, hostname, instance)"),
+        (
+            "util",
+            "avg(DCGM_FI_DEV_GPU_UTIL) by (kubernetes_node, Hostname, node, hostname, instance)",
+        ),
+        (
+            "temp",
+            "avg(DCGM_FI_DEV_GPU_TEMP) by (kubernetes_node, Hostname, node, hostname, instance)",
+        ),
+        (
+            "power",
+            "avg(DCGM_FI_DEV_POWER_USAGE) by (kubernetes_node, Hostname, node, hostname, instance)",
+        ),
+        (
+            "mem_used",
+            "avg(DCGM_FI_DEV_FB_USED) by (kubernetes_node, Hostname, node, hostname, instance)",
+        ),
+        (
+            "mem_free",
+            "avg(DCGM_FI_DEV_FB_FREE) by (kubernetes_node, Hostname, node, hostname, instance)",
+        ),
     ];
 
     for (metric_type, query) in queries {
@@ -336,7 +362,11 @@ pub async fn fetch_dcgm_metrics_by_node(
                 continue;
             }
             if let Ok(body) = resp.json::<Value>().await {
-                if let Some(results) = body.get("data").and_then(|d| d.get("result")).and_then(|r| r.as_array()) {
+                if let Some(results) = body
+                    .get("data")
+                    .and_then(|d| d.get("result"))
+                    .and_then(|r| r.as_array())
+                {
                     for res in results {
                         if let (Some(metric), Some(value)) = (res.get("metric"), res.get("value")) {
                             let node_name = metric
@@ -357,7 +387,9 @@ pub async fn fetch_dcgm_metrics_by_node(
                                             "temp" => entry.temperature = val,
                                             "power" => entry.power_draw = val,
                                             "mem_used" => entry.memory_used = val,
-                                            "mem_free" => entry.memory_total = entry.memory_used + val,
+                                            "mem_free" => {
+                                                entry.memory_total = entry.memory_used + val
+                                            }
                                             _ => {}
                                         }
                                     }

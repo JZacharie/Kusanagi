@@ -303,6 +303,228 @@ fn record_audit(audit: &AuditService, input: AuditRecordInput<'_>) -> String {
     audit_id
 }
 
+/// Authorization context returned by `authorize_mutating_call`
+pub struct MutatingAuthContext {
+    pub actor: String,
+    pub role: &'static str,
+    pub approval_id: String,
+    pub dry_run_response: Option<Value>,
+}
+
+/// Authorize a mutating action using Bearer token, RBAC, HITL gate, and audit logging.
+/// Checks both HTTP headers (`X-Dry-Run`, `X-Approval-Token`, `X-Approval-Id`, `X-Actor`)
+/// and optional JSON arguments (`dry_run`, `approval_token`, `approval_id`).
+pub fn authorize_mutating_call(
+    auth: &AuthConfig,
+    audit: &AuditService,
+    min_role: Role,
+    headers: &HeaderMap,
+    action: &str,
+    json_args: Option<&Value>,
+) -> Result<MutatingAuthContext, (StatusCode, String)> {
+    let Some(bearer) = extract_bearer(headers) else {
+        record_audit(
+            audit,
+            AuditRecordInput {
+                actor: "anonymous",
+                role: "none",
+                action,
+                approval_id: "none",
+                dry_run: false,
+                outcome: AuditOutcome::Denied,
+                status_code: StatusCode::UNAUTHORIZED.as_u16(),
+                detail: Some("Missing or invalid Bearer token".to_string()),
+            },
+        );
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "Authentication required".to_string(),
+        ));
+    };
+
+    let Some(token_entry) = auth.authenticate(bearer) else {
+        record_audit(
+            audit,
+            AuditRecordInput {
+                actor: "unknown",
+                role: "none",
+                action,
+                approval_id: "none",
+                dry_run: false,
+                outcome: AuditOutcome::Denied,
+                status_code: StatusCode::UNAUTHORIZED.as_u16(),
+                detail: Some("Invalid Bearer token".to_string()),
+            },
+        );
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "Invalid authentication token".to_string(),
+        ));
+    };
+
+    let actor = headers
+        .get("X-Actor")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&token_entry.actor)
+        .to_string();
+    let role_str = token_entry.role.as_str();
+
+    if token_entry.role == Role::Viewer || token_entry.role < min_role {
+        record_audit(
+            audit,
+            AuditRecordInput {
+                actor: &actor,
+                role: role_str,
+                action,
+                approval_id: "none",
+                dry_run: false,
+                outcome: AuditOutcome::Denied,
+                status_code: StatusCode::FORBIDDEN.as_u16(),
+                detail: Some(format!(
+                    "Role {} insufficient (requires {})",
+                    role_str,
+                    min_role.as_str()
+                )),
+            },
+        );
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Insufficient permissions".to_string(),
+        ));
+    }
+
+    let mut hitl = HitlParams {
+        dry_run: headers
+            .get("X-Dry-Run")
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false),
+        approval_token: headers
+            .get("X-Approval-Token")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        approval_id: headers
+            .get("X-Approval-Id")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    };
+
+    if let Some(Value::Object(map)) = json_args {
+        if let Some(true) = map.get("dry_run").and_then(|v| v.as_bool()) {
+            hitl.dry_run = true;
+        }
+        if hitl.approval_token.is_none() {
+            hitl.approval_token = map
+                .get("approval_token")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        if hitl.approval_id.is_none() {
+            hitl.approval_id = map
+                .get("approval_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+    }
+
+    let approval_id = safe_approval_id(&hitl);
+
+    if hitl.dry_run {
+        let audit_id = record_audit(
+            audit,
+            AuditRecordInput {
+                actor: &actor,
+                role: role_str,
+                action,
+                approval_id: &approval_id,
+                dry_run: true,
+                outcome: AuditOutcome::DryRun,
+                status_code: StatusCode::OK.as_u16(),
+                detail: None,
+            },
+        );
+        return Ok(MutatingAuthContext {
+            actor: actor.clone(),
+            role: role_str,
+            approval_id: approval_id.clone(),
+            dry_run_response: Some(json!({
+                "dry_run": true,
+                "would_execute": action,
+                "actor": actor,
+                "role": role_str,
+                "approval_id": approval_id,
+                "audit_id": audit_id,
+            })),
+        });
+    }
+
+    let approved = hitl
+        .approval_token
+        .as_deref()
+        .map(|tok| auth.is_valid_approval(tok))
+        .unwrap_or(false);
+
+    if !approved {
+        record_audit(
+            audit,
+            AuditRecordInput {
+                actor: &actor,
+                role: role_str,
+                action,
+                approval_id: &approval_id,
+                dry_run: false,
+                outcome: AuditOutcome::Denied,
+                status_code: StatusCode::FORBIDDEN.as_u16(),
+                detail: Some("HITL approval_token missing or invalid".to_string()),
+            },
+        );
+        return Err((
+            StatusCode::FORBIDDEN,
+            "HITL approval_token required (or pass dry_run: true)".to_string(),
+        ));
+    }
+
+    Ok(MutatingAuthContext {
+        actor,
+        role: role_str,
+        approval_id,
+        dry_run_response: None,
+    })
+}
+
+/// Record the final outcome of an authorized mutating operation
+pub fn record_mutating_outcome(
+    audit: &AuditService,
+    ctx: &MutatingAuthContext,
+    action: &str,
+    success: bool,
+    status_code: u16,
+) {
+    record_audit(
+        audit,
+        AuditRecordInput {
+            actor: &ctx.actor,
+            role: ctx.role,
+            action,
+            approval_id: &ctx.approval_id,
+            dry_run: false,
+            outcome: if success {
+                AuditOutcome::Allowed
+            } else {
+                AuditOutcome::Error
+            },
+            status_code,
+            detail: None,
+        },
+    );
+}
+
 /// Middleware protecting mutating/destructive routes with Bearer Auth, RBAC, HITL, and Audit
 pub async fn mutating_guard(
     auth: Arc<AuthConfig>,

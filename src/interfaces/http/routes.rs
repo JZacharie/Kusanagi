@@ -67,6 +67,7 @@ fn configure_cors() -> CorsLayer {
         HeaderName::from_static("x-approval-id"),
         HeaderName::from_static("x-dry-run"),
         HeaderName::from_static("x-actor"),
+        HeaderName::from_static("mcp-session-id"),
     ];
 
     let origins: Vec<axum::http::HeaderValue> = std::env::var("KUSANAGI_CORS_ORIGINS")
@@ -91,6 +92,7 @@ fn configure_cors() -> CorsLayer {
 /// Configure all application routes
 pub fn configure_routes(state: AppState) -> Router {
     let auth_config = Arc::new(AuthConfig::from_env());
+    let auth_config_for_mcp = auth_config.clone();
     let audit_service = Arc::new(crate::domain::services::audit_service::AuditService::from_env());
     // Rate Limiting Configuration
     // Very high limits for SPA initial load - many requests fire simultaneously
@@ -294,6 +296,12 @@ pub fn configure_routes(state: AppState) -> Router {
             require_audit_read_auth(auth_config.clone(), req, next)
         }));
 
+    // Standard Streamable HTTP JSON-RPC 2.0 MCP Server (Issue #192)
+    let mcp_server_route = Router::new()
+        .route("/mcp", post(mcp_handler))
+        .layer(axum::Extension(auth_config_for_mcp))
+        .layer(axum::Extension(audit_service));
+
     Router::new()
         // Swagger UI - FastAPI-like interactive API documentation
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
@@ -313,6 +321,7 @@ pub fn configure_routes(state: AppState) -> Router {
         .merge(operator_mutating_routes)
         .merge(admin_mutating_routes)
         .merge(audit_routes)
+        .merge(mcp_server_route)
         // Static files (must be after API routes)
         .nest_service("/static", ServeDir::new("./static"))
         // Layers (applied in reverse order - last one is executed first)
