@@ -30,14 +30,14 @@ pub async fn get_gpu_status_handler(
     State(state): State<AppState>,
     Query(query): Query<GpuQuery>,
 ) -> Response {
-    match collect_gpu_status(&state, query.refresh.unwrap_or(false)).await {
-        Ok(result) => api_success(result),
+    match fetch_gpu_status(&state, query.refresh.unwrap_or(false)).await {
+        Ok(value) => api_success(value),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
-/// Core GPU status collection shared by HTTP handler and MCP server.
-pub async fn collect_gpu_status(state: &AppState, force_refresh: bool) -> Result<Value, String> {
+/// Core GPU status logic shared by HTTP and MCP handlers
+pub async fn fetch_gpu_status(state: &AppState, force_refresh: bool) -> Result<Value, String> {
     const CACHE_KEY: &str = "kusanagi_gpu_status";
 
     if !force_refresh {
@@ -269,34 +269,25 @@ pub async fn scale_workload_handler(
     State(state): State<AppState>,
     axum::Json(payload): axum::Json<ScaleWorkloadRequest>,
 ) -> Response {
-    match scale_gpu_deployment(
-        &state,
-        &payload.namespace,
-        &payload.deployment,
-        payload.replicas,
-    )
-    .await
-    {
-        Ok(res) => api_success(res),
+    match scale_workload(&state, payload).await {
+        Ok(value) => api_success(value),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
-/// Core GPU deployment scaling shared by HTTP handler and MCP server.
-pub async fn scale_gpu_deployment(
+/// Core workload scaling logic shared by HTTP and MCP handlers
+pub async fn scale_workload(
     state: &AppState,
-    namespace: &str,
-    deployment: &str,
-    replicas: i32,
+    payload: ScaleWorkloadRequest,
 ) -> Result<Value, String> {
     let kube_client = Client::try_default()
         .await
         .map_err(|e| format!("Failed to connect to Kubernetes: {}", e))?;
 
-    let deployments: Api<Deployment> = Api::namespaced(kube_client, namespace);
+    let deployments: Api<Deployment> = Api::namespaced(kube_client, &payload.namespace);
     let patch_json = json!({
         "spec": {
-            "replicas": replicas
+            "replicas": payload.replicas
         }
     });
 
@@ -304,7 +295,7 @@ pub async fn scale_gpu_deployment(
     let params = PatchParams::default();
 
     deployments
-        .patch(deployment, &params, &patch)
+        .patch(&payload.deployment, &params, &patch)
         .await
         .map_err(|e| format!("Failed to scale deployment: {}", e))?;
 
@@ -314,7 +305,7 @@ pub async fn scale_gpu_deployment(
         "success": true,
         "message": format!(
             "Deployment {}/{} scaled to {} replicas",
-            namespace, deployment, replicas
+            payload.namespace, payload.deployment, payload.replicas
         )
     }))
 }

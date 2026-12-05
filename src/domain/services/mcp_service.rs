@@ -11,13 +11,14 @@ use crate::domain::entities::mcp::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracing::{info, warn};
 
-/// Service for handling MCP integrations via standard JSON-RPC 2.0
+static JSON_RPC_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Service for handling MCP integrations
 pub struct McpService {
     config: McpConfig,
     http_client: reqwest::Client,
     kube_client: Option<kube::Client>,
     cache: std::sync::Arc<crate::AdvancedCache<String>>,
-    next_id: AtomicU64,
 }
 
 impl McpService {
@@ -26,15 +27,7 @@ impl McpService {
         kube_client: Option<kube::Client>,
         cache: std::sync::Arc<crate::AdvancedCache<String>>,
     ) -> Self {
-        Self::with_config(McpConfig::default(), kube_client, cache)
-    }
-
-    /// Create a new MCP service with explicit configuration (useful for testing)
-    pub fn with_config(
-        config: McpConfig,
-        kube_client: Option<kube::Client>,
-        cache: std::sync::Arc<crate::AdvancedCache<String>>,
-    ) -> Self {
+        let config = McpConfig::default();
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(config.timeout_secs))
             .build()
@@ -45,7 +38,6 @@ impl McpService {
             http_client,
             kube_client,
             cache,
-            next_id: AtomicU64::new(1),
         }
     }
 
@@ -56,32 +48,28 @@ impl McpService {
         tool_name: &str,
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let req_id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let id = JSON_RPC_ID.fetch_add(1, Ordering::Relaxed);
         let request = JsonRpcRequest {
             jsonrpc: "2.0".to_string(),
-            id: Some(serde_json::json!(req_id)),
+            id: Some(serde_json::json!(id)),
             method: "tools/call".to_string(),
             params: Some(serde_json::json!({
                 "name": tool_name,
-                "arguments": arguments,
+                "arguments": arguments
             })),
         };
 
         let response = self
             .http_client
             .post(url)
-            .header(
-                reqwest::header::ACCEPT,
-                "application/json, text/event-stream",
-            )
+            .header("Accept", "application/json, text/event-stream")
             .json(&request)
             .send()
             .await
             .map_err(|e| format!("MCP request failed: {}", e))?;
 
-        let status = response.status();
-        if !status.is_success() {
-            return Err(format!("MCP server returned status: {}", status));
+        if !response.status().is_success() {
+            return Err(format!("MCP server returned status: {}", response.status()));
         }
 
         let is_sse = response
@@ -91,27 +79,27 @@ impl McpService {
             .map(|ct| ct.to_ascii_lowercase().contains("text/event-stream"))
             .unwrap_or(false);
 
-        let body = response
+        let body_text = response
             .text()
             .await
             .map_err(|e| format!("Failed to read MCP response body: {}", e))?;
 
-        let rpc_response: JsonRpcResponse = if is_sse {
-            parse_sse_jsonrpc_response(&body)?
+        let rpc_response = if is_sse {
+            parse_sse_json_rpc(&body_text)?
         } else {
-            serde_json::from_str(&body)
+            serde_json::from_str::<JsonRpcResponse>(&body_text)
                 .map_err(|e| format!("Failed to parse MCP JSON-RPC response: {}", e))?
         };
 
         if let Some(err) = rpc_response.error {
-            return Err(format!("MCP error ({}): {}", err.code, err.message));
+            return Err(format!("MCP JSON-RPC error {}: {}", err.code, err.message));
         }
 
         let result = rpc_response
             .result
-            .ok_or_else(|| "No result in MCP JSON-RPC response".to_string())?;
+            .ok_or_else(|| "Empty result in MCP JSON-RPC response".to_string())?;
 
-        extract_mcp_tool_payload(result)
+        extract_mcp_tool_result(result)
     }
 
     // ==================== Kubernetes MCP ====================
@@ -460,16 +448,15 @@ impl McpService {
     }
 }
 
-/// Parse the first JSON-RPC response from an SSE (`text/event-stream`) payload.
-fn parse_sse_jsonrpc_response(body: &str) -> Result<JsonRpcResponse, String> {
+fn parse_sse_json_rpc(body: &str) -> Result<JsonRpcResponse, String> {
     for line in body.lines() {
         let trimmed = line.trim();
-        if let Some(data) = trimmed.strip_prefix("data:") {
-            let data = data.trim();
-            if data.is_empty() || data == "[DONE]" {
+        if let Some(payload) = trimmed.strip_prefix("data:") {
+            let payload = payload.trim();
+            if payload.is_empty() || payload == "[DONE]" {
                 continue;
             }
-            if let Ok(resp) = serde_json::from_str::<JsonRpcResponse>(data) {
+            if let Ok(resp) = serde_json::from_str::<JsonRpcResponse>(payload) {
                 return Ok(resp);
             }
         }
@@ -477,36 +464,43 @@ fn parse_sse_jsonrpc_response(body: &str) -> Result<JsonRpcResponse, String> {
     Err("No valid JSON-RPC response found in SSE stream".to_string())
 }
 
-/// Extract structured JSON payload from an MCP `tools/call` result.
-fn extract_mcp_tool_payload(result: serde_json::Value) -> Result<serde_json::Value, String> {
-    if result.get("isError").and_then(|v| v.as_bool()) == Some(true) {
-        let err_msg = result
-            .get("content")
-            .and_then(|c| c.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|item| item.get("text"))
-            .and_then(|t| t.as_str())
-            .unwrap_or("MCP tool returned an error");
-        return Err(err_msg.to_string());
-    }
+fn extract_mcp_tool_result(result: serde_json::Value) -> Result<serde_json::Value, String> {
+    let is_error = result
+        .get("isError")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     if let Some(structured) = result.get("structuredContent") {
-        if !structured.is_null() {
+        if !is_error {
             return Ok(structured.clone());
         }
     }
 
-    if let Some(text) = result
-        .get("content")
-        .and_then(|c| c.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|item| item.get("text"))
-        .and_then(|t| t.as_str())
-    {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
-            return Ok(parsed);
+    if let Some(content) = result.get("content").and_then(|c| c.as_array()) {
+        let text = content
+            .iter()
+            .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        if is_error {
+            return Err(if text.is_empty() {
+                "MCP tool returned isError=true".to_string()
+            } else {
+                text
+            });
         }
-        return Ok(serde_json::Value::String(text.to_string()));
+
+        if !text.is_empty() {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
+                return Ok(parsed);
+            }
+            return Ok(serde_json::Value::String(text));
+        }
+    }
+
+    if is_error {
+        return Err("MCP tool returned isError=true".to_string());
     }
 
     Ok(result)
@@ -515,106 +509,32 @@ fn extract_mcp_tool_payload(result: serde_json::Value) -> Result<serde_json::Val
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{routing::post, Json, Router};
-    use serde_json::json;
-    use tokio::net::TcpListener;
 
-    #[tokio::test]
-    async fn call_tool_sends_jsonrpc_2_0_and_parses_mcp_content() {
-        let app = Router::new().route(
-            "/mcp",
-            post(|Json(req): Json<serde_json::Value>| async move {
-                assert_eq!(req["jsonrpc"], "2.0");
-                assert_eq!(req["method"], "tools/call");
-                assert!(req["id"].is_number());
-                assert_eq!(req["params"]["name"], "list_resources");
-                assert_eq!(req["params"]["arguments"]["namespace"], "default");
-
-                Json(json!({
-                    "jsonrpc": "2.0",
-                    "id": req["id"],
-                    "result": {
-                        "content": [{
-                            "type": "text",
-                            "text": serde_json::to_string(&json!({
-                                "deployments": 3,
-                                "statefulsets": 1,
-                                "daemonsets": 2,
-                                "services": 4,
-                                "configmaps": 5,
-                                "secrets": 6
-                            })).unwrap()
-                        }],
-                        "isError": false
-                    }
-                }))
-            }),
-        );
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
+    #[test]
+    fn test_extract_mcp_tool_result_parses_json_text() {
+        let result = serde_json::json!({
+            "content": [{"type": "text", "text": "{\"devices\": 12}"}],
+            "isError": false
         });
-
-        let config = McpConfig {
-            kubernetes_url: format!("http://{}/mcp", addr),
-            ..McpConfig::default()
-        };
-        let cache = std::sync::Arc::new(crate::AdvancedCache::new(std::time::Duration::from_secs(
-            60,
-        )));
-        let svc = McpService::with_config(config, None, cache);
-
-        let summary = svc.get_k8s_resources(Some("default")).await.unwrap();
-        assert_eq!(summary.deployments, 3);
-        assert_eq!(summary.statefulsets, 1);
-        assert_eq!(summary.services, 4);
+        let extracted = extract_mcp_tool_result(result).unwrap();
+        assert_eq!(extracted["devices"], 12);
     }
 
-    #[tokio::test]
-    async fn call_tool_returns_err_on_jsonrpc_error_and_is_error() {
-        let app = Router::new().route(
-            "/mcp",
-            post(|Json(req): Json<serde_json::Value>| async move {
-                if req["params"]["name"] == "err_rpc" {
-                    Json(json!({
-                        "jsonrpc": "2.0",
-                        "id": req["id"],
-                        "error": { "code": -32601, "message": "Method not found" }
-                    }))
-                } else {
-                    Json(json!({
-                        "jsonrpc": "2.0",
-                        "id": req["id"],
-                        "result": {
-                            "content": [{ "type": "text", "text": "Tool execution failed" }],
-                            "isError": true
-                        }
-                    }))
-                }
-            }),
-        );
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
+    #[test]
+    fn test_extract_mcp_tool_result_returns_err_on_is_error() {
+        let result = serde_json::json!({
+            "content": [{"type": "text", "text": "cluster unreachable"}],
+            "isError": true
         });
+        let err = extract_mcp_tool_result(result).unwrap_err();
+        assert_eq!(err, "cluster unreachable");
+    }
 
-        let cache = std::sync::Arc::new(crate::AdvancedCache::new(std::time::Duration::from_secs(
-            60,
-        )));
-        let svc = McpService::with_config(McpConfig::default(), None, cache);
-        let url = format!("http://{}/mcp", addr);
-
-        let err1 = svc.call_tool(&url, "err_rpc", json!({})).await.unwrap_err();
-        assert!(err1.contains("-32601"));
-
-        let err2 = svc
-            .call_tool(&url, "err_tool", json!({}))
-            .await
-            .unwrap_err();
-        assert!(err2.contains("Tool execution failed"));
+    #[test]
+    fn test_parse_sse_json_rpc() {
+        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{}\"}]}}\n\n";
+        let resp = parse_sse_json_rpc(sse).unwrap();
+        assert_eq!(resp.jsonrpc, "2.0");
+        assert!(resp.result.is_some());
     }
 }

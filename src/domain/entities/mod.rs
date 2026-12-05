@@ -29,8 +29,8 @@ pub use llm::{LlmConfig, LlmConfigInfo, LlmError, LlmHealthResponse, LlmProvider
 // Re-export MCP entities
 pub use mcp::{
     CiliumPolicy, CiliumPolicySummary, JsonRpcError, JsonRpcRequest, JsonRpcResponse,
-    K8sResourceSummary, McpConfig, McpContentItem, McpRequest, McpResponse, McpToolAnnotations,
-    McpToolCallResult, McpToolDefinition, PolicyReportOverview, PolicySummary, PolicyViolation,
+    K8sResourceSummary, McpCallToolResult, McpConfig, McpContent, McpRequest, McpResponse,
+    McpToolAnnotations, McpToolDefinition, PolicyReportOverview, PolicySummary, PolicyViolation,
     SteampipeResult, TrivyImageReport, TrivyVulnerabilitySummary,
 };
 

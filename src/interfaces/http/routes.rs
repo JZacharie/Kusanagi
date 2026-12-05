@@ -35,7 +35,9 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::interfaces::http::a2ui_handlers::*;
-use crate::interfaces::http::middleware::auth::{mutating_guard, require_audit_read_auth, Role};
+use crate::interfaces::http::middleware::auth::{
+    mutating_guard, require_audit_read_auth, AuthConfig, Role,
+};
 use crate::interfaces::http::response::api_success;
 use std::sync::Arc;
 
@@ -65,6 +67,11 @@ fn configure_cors() -> CorsLayer {
         HeaderName::from_static("x-approval-id"),
         HeaderName::from_static("x-dry-run"),
         HeaderName::from_static("x-actor"),
+        HeaderName::from_static("mcp-session-id"),
+        HeaderName::from_static("traceparent"),
+        HeaderName::from_static("tracestate"),
+        HeaderName::from_static("x-aidlc-workflow-id"),
+        HeaderName::from_static("x-aidlc-bolt-id"),
     ];
 
     let origins: Vec<axum::http::HeaderValue> = std::env::var("KUSANAGI_CORS_ORIGINS")
@@ -88,8 +95,9 @@ fn configure_cors() -> CorsLayer {
 
 /// Configure all application routes
 pub fn configure_routes(state: AppState) -> Router {
-    let auth_config = state.auth_config.clone();
-    let audit_service = state.audit_service.clone();
+    let auth_config = Arc::new(AuthConfig::from_env());
+    let auth_config_for_mcp = auth_config.clone();
+    let audit_service = Arc::new(crate::domain::services::audit_service::AuditService::from_env());
     // Rate Limiting Configuration
     // Very high limits for SPA initial load - many requests fire simultaneously
     let rate_limit = std::env::var("KUSANAGI_RATE_LIMIT_PER_SECOND")
@@ -232,12 +240,24 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/api/a2ui/message", post(post_a2ui_message_handler))
         .route("/api/a2ui/surface/{id}", get(get_a2ui_surface_handler))
         .route("/api/a2ui/data/{id}", get(get_a2ui_data_handler))
-        // Section 9 routes (Wave 2 — #182, #185 & Wave 3 — #184)
+        // Section 9 routes (Wave 2 — #182, #185, Wave 3 — #184, AI-DLC — #193)
         .route("/api/agent/briefing", get(agent_briefing_handler))
         .route("/api/section9/status", get(section9_status_handler))
         .route(
+            "/api/section9/snapshots",
+            get(list_snapshots_handler).post(create_snapshot_handler),
+        )
+        .route(
+            "/api/section9/snapshots/compare",
+            get(compare_snapshots_handler),
+        )
+        .route(
             "/api/k8s/gpu/recommendation",
             get(gpu_recommendation_handler),
+        )
+        .route(
+            "/api/k8s/gpu/recommendation/trigger",
+            post(trigger_gpu_recommendation_handler),
         )
         // Apply rate limiting specifically to these routes
         .layer(GovernorLayer::new(governor_conf.clone()))
@@ -292,6 +312,12 @@ pub fn configure_routes(state: AppState) -> Router {
             require_audit_read_auth(auth_config.clone(), req, next)
         }));
 
+    // Standard Streamable HTTP JSON-RPC 2.0 MCP Server (Issue #192)
+    let mcp_server_route = Router::new()
+        .route("/mcp", post(mcp_handler))
+        .layer(axum::Extension(auth_config_for_mcp))
+        .layer(axum::Extension(audit_service));
+
     Router::new()
         // Swagger UI - FastAPI-like interactive API documentation
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", ApiDoc::openapi()))
@@ -299,7 +325,6 @@ pub fn configure_routes(state: AppState) -> Router {
         .route("/", get(index_handler))
         .route("/health", get(health_check))
         .route("/metrics", get(core_metrics_handler))
-        .route("/mcp", post(mcp_jsonrpc_handler))
         // Redirect /docs to Swagger UI for interactive API testing
         .route(
             "/docs",
@@ -312,6 +337,7 @@ pub fn configure_routes(state: AppState) -> Router {
         .merge(operator_mutating_routes)
         .merge(admin_mutating_routes)
         .merge(audit_routes)
+        .merge(mcp_server_route)
         // Static files (must be after API routes)
         .nest_service("/static", ServeDir::new("./static"))
         // Layers (applied in reverse order - last one is executed first)
@@ -322,6 +348,9 @@ pub fn configure_routes(state: AppState) -> Router {
         .layer(configure_cors())
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(
+            crate::interfaces::http::middleware::telemetry::trace_context_middleware,
+        ))
         // State (must be last)
         .with_state(state)
 }

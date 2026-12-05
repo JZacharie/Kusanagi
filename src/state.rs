@@ -33,8 +33,7 @@ pub struct AppState {
     >,
     pub namespace: String,
     pub briefing_cache: crate::domain::services::section9_service::BriefingCache,
-    pub auth_config: Arc<crate::interfaces::http::middleware::auth::AuthConfig>,
-    pub audit_service: Arc<crate::domain::services::audit_service::AuditService>,
+    pub snapshot_repository: Arc<dyn crate::domain::ports::SnapshotRepository>,
 }
 
 impl AppState {
@@ -165,6 +164,9 @@ impl AppState {
             ),
         );
 
+        let snapshot_repository =
+            crate::infrastructure::repositories::create_snapshot_repository().await;
+
         Ok(Self {
             k8s_cache,
             argocd_cache,
@@ -190,180 +192,7 @@ impl AppState {
             ws_broadcast,
             namespace,
             briefing_cache: crate::domain::services::section9_service::new_briefing_cache(),
-            auth_config: Arc::new(
-                crate::interfaces::http::middleware::auth::AuthConfig::from_env(),
-            ),
-            audit_service: Arc::new(
-                crate::domain::services::audit_service::AuditService::from_env(),
-            ),
+            snapshot_repository,
         })
-    }
-
-    /// Create an offline `AppState` for integration tests without network, S3, MQTT, or K8s calls.
-    #[doc(hidden)]
-    pub fn for_testing(
-        auth_config: Arc<crate::interfaces::http::middleware::auth::AuthConfig>,
-        audit_service: Arc<crate::domain::services::audit_service::AuditService>,
-    ) -> Self {
-        use crate::domain::entities::{SecurityReport, SecuritySummary, WeatherResponse};
-        use crate::domain::ports::{
-            A2UIRepository, AlertRepository, BackupRepository, ClusterRepository,
-            HomeAssistantRepository, NotificationRepository, SecurityRepository,
-            TranscriptionRepository, WeatherRepository,
-        };
-        use crate::infrastructure::repositories::{
-            A2UIRepositoryImpl, AlertRepositoryImpl, CloudflareRepositoryImpl,
-            HomeAssistantRepositoryImpl, KubernetesRepositoryImpl, MockClusterRepository,
-            NoOpBackupRepository,
-        };
-        use crate::init::{setup_caches, setup_http_client_arc};
-        use async_trait::async_trait;
-
-        struct NoOpWeatherRepo;
-        #[async_trait]
-        impl WeatherRepository for NoOpWeatherRepo {
-            async fn get_multi_city_weather(
-                &self,
-                _force_refresh: bool,
-            ) -> crate::error::Result<WeatherResponse> {
-                Ok(WeatherResponse {
-                    cities: vec![],
-                    cached_at: String::new(),
-                })
-            }
-            async fn force_refresh(&self) -> crate::error::Result<()> {
-                Ok(())
-            }
-        }
-
-        struct NoOpSecurityRepo;
-        #[async_trait]
-        impl SecurityRepository for NoOpSecurityRepo {
-            async fn get_security_summary(&self) -> crate::error::Result<SecuritySummary> {
-                Ok(SecuritySummary {
-                    total_reports: 1,
-                    total_vulnerabilities: 2,
-                    critical_count: 0,
-                    high_count: 1,
-                    medium_count: 1,
-                    low_count: 0,
-                    reports: vec!["vulnerabilityreports/test-pod".to_string()],
-                    last_updated: "2026-12-05T00:00:00Z".to_string(),
-                })
-            }
-            async fn get_security_reports(&self) -> crate::error::Result<Vec<String>> {
-                Ok(vec![])
-            }
-            async fn get_security_report(
-                &self,
-                _category: &str,
-                name: &str,
-            ) -> crate::error::Result<SecurityReport> {
-                Ok(SecurityReport {
-                    name: name.to_string(),
-                    report_type: "vulnerability".to_string(),
-                    original_data: serde_json::json!({}),
-                    enrichment: None,
-                    timestamp: "2026-12-05T00:00:00Z".to_string(),
-                })
-            }
-            async fn trigger_scan(&self) -> crate::error::Result<String> {
-                Ok("ok".to_string())
-            }
-            fn is_local_mode(&self) -> bool {
-                true
-            }
-        }
-
-        struct NoOpTranscriptionRepo;
-        #[async_trait]
-        impl TranscriptionRepository for NoOpTranscriptionRepo {
-            async fn store_transcription(
-                &self,
-                _filename: &str,
-                _text: &str,
-            ) -> crate::error::Result<String> {
-                Ok("ok".to_string())
-            }
-        }
-
-        struct NoOpNotificationRepo;
-        #[async_trait]
-        impl NotificationRepository for NoOpNotificationRepo {
-            async fn send_message(&self, _topic: &str, _message: &str) -> crate::error::Result<()> {
-                Ok(())
-            }
-        }
-
-        let (k8s_cache, argocd_cache, general_cache) = setup_caches();
-        let http_client = setup_http_client_arc();
-        let alert_repo: Arc<dyn AlertRepository> = Arc::new(AlertRepositoryImpl::new());
-        let weather_repo: Arc<dyn WeatherRepository> = Arc::new(NoOpWeatherRepo);
-        let security_repo: Arc<dyn SecurityRepository> = Arc::new(NoOpSecurityRepo);
-        let ha_repo: Arc<dyn HomeAssistantRepository> =
-            Arc::new(HomeAssistantRepositoryImpl::new().expect("ha repo"));
-        let backup_repo: Arc<dyn BackupRepository> = Arc::new(NoOpBackupRepository);
-        let a2ui_repo: Arc<dyn A2UIRepository> =
-            Arc::new(A2UIRepositoryImpl::new(general_cache.clone()));
-        let cf_repo = Arc::new(CloudflareRepositoryImpl::new());
-        let llm_service = Arc::new(crate::domain::services::llm_service::LlmService::new());
-        let process_audio_use_case =
-            Arc::new(crate::application::use_cases::ProcessAudioUseCase::new(
-                llm_service.clone(),
-                Arc::new(NoOpTranscriptionRepo),
-                Arc::new(NoOpNotificationRepo),
-            ));
-        let chat_service = Arc::new(crate::domain::services::chat_service::ChatService::new(
-            llm_service.clone(),
-            http_client.as_ref().clone(),
-            k8s_cache.clone(),
-            None,
-        ));
-        let cluster_repo: Arc<dyn ClusterRepository> = Arc::new(MockClusterRepository);
-        let chat_use_case = Arc::new(crate::application::use_cases::ChatUseCase::new(
-            cluster_repo,
-            alert_repo.clone(),
-            chat_service,
-        ));
-        let (ws_broadcast, _) = tokio::sync::broadcast::channel(16);
-        let prometheus_handle = metrics_exporter_prometheus::PrometheusBuilder::new()
-            .build_recorder()
-            .handle();
-        let kubernetes_repository = Arc::new(KubernetesRepositoryImpl::new(
-            http_client.clone(),
-            None,
-            k8s_cache.clone(),
-        ));
-
-        Self {
-            k8s_cache: k8s_cache.clone(),
-            argocd_cache,
-            general_cache,
-            alerts_use_case: Arc::new(GetAlertsUseCase::new(alert_repo)),
-            weather_use_case: Arc::new(GetWeatherUseCase::new(weather_repo)),
-            security_use_case: Arc::new(GetSecurityUseCase::new(security_repo)),
-            ha_use_case: Arc::new(GetHomeAssistantUseCase::new(ha_repo)),
-            backup_use_case: Arc::new(BackupUseCase::new(backup_repo, k8s_cache)),
-            chat_use_case,
-            a2ui_use_case: Arc::new(A2UIUseCase::new(a2ui_repo)),
-            business_use_case: Arc::new(
-                crate::application::use_cases::GetBusinessOverviewUseCase::new(cf_repo),
-            ),
-            kube_client: None,
-            http_client,
-            cilium_cache: Arc::new(crate::domain::services::cilium_service::CiliumCache::new()),
-            llm_service,
-            mqtt_state: crate::domain::services::mqtt_service::MqttState::new()
-                .with_namespace("test".to_string())
-                .with_process_audio(process_audio_use_case)
-                .with_broadcast(ws_broadcast.clone()),
-            prometheus_handle,
-            kubernetes_repository,
-            ws_broadcast,
-            namespace: "test".to_string(),
-            briefing_cache: crate::domain::services::section9_service::new_briefing_cache(),
-            auth_config,
-            audit_service,
-        }
     }
 }

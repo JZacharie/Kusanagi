@@ -4,21 +4,21 @@
 
 use serde::{Deserialize, Serialize};
 
-// ==================== JSON-RPC 2.0 & MCP Protocol Entities ====================
+// ==================== MCP JSON-RPC 2.0 ====================
 
-/// Standard JSON-RPC 2.0 Request
+/// Standard JSON-RPC 2.0 request
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonRpcRequest {
     pub jsonrpc: String,
-    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<serde_json::Value>,
     pub method: String,
-    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<serde_json::Value>,
 }
 
-/// Standard JSON-RPC 2.0 Error object
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Standard JSON-RPC 2.0 error object
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonRpcError {
     pub code: i64,
     pub message: String,
@@ -26,7 +26,7 @@ pub struct JsonRpcError {
     pub data: Option<serde_json::Value>,
 }
 
-/// Standard JSON-RPC 2.0 Response
+/// Standard JSON-RPC 2.0 response
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JsonRpcResponse {
     pub jsonrpc: String,
@@ -38,8 +38,8 @@ pub struct JsonRpcResponse {
 }
 
 impl JsonRpcResponse {
-    /// Construct a successful JSON-RPC 2.0 response
-    pub fn success(id: serde_json::Value, result: serde_json::Value) -> Self {
+    /// Create a JSON-RPC 2.0 success response
+    pub fn ok(id: serde_json::Value, result: serde_json::Value) -> Self {
         Self {
             jsonrpc: "2.0".to_string(),
             id,
@@ -48,8 +48,8 @@ impl JsonRpcResponse {
         }
     }
 
-    /// Construct an error JSON-RPC 2.0 response
-    pub fn error(
+    /// Create a JSON-RPC 2.0 error response
+    pub fn err(
         id: serde_json::Value,
         code: i64,
         message: impl Into<String>,
@@ -68,9 +68,11 @@ impl JsonRpcResponse {
     }
 }
 
-/// MCP Tool Annotations (per MCP 2025-03-26 specification)
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+/// MCP Tool behavior annotations
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct McpToolAnnotations {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     #[serde(rename = "readOnlyHint", skip_serializing_if = "Option::is_none")]
     pub read_only_hint: Option<bool>,
     #[serde(rename = "destructiveHint", skip_serializing_if = "Option::is_none")]
@@ -81,33 +83,60 @@ pub struct McpToolAnnotations {
     pub open_world_hint: Option<bool>,
 }
 
-/// MCP Tool Definition returned by `tools/list`
+/// MCP Tool definition returned by `tools/list`
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpToolDefinition {
     pub name: String,
     pub description: String,
     #[serde(rename = "inputSchema")]
     pub input_schema: serde_json::Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub annotations: Option<McpToolAnnotations>,
+    pub annotations: McpToolAnnotations,
 }
 
-/// MCP Content Item inside `tools/call` result
+/// MCP content item returned by `tools/call`
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpContentItem {
+pub struct McpContent {
     #[serde(rename = "type")]
     pub content_type: String,
     pub text: String,
 }
 
-/// MCP `tools/call` Result
+/// MCP `tools/call` result
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct McpToolCallResult {
-    pub content: Vec<McpContentItem>,
-    #[serde(rename = "structuredContent", skip_serializing_if = "Option::is_none")]
-    pub structured_content: Option<serde_json::Value>,
+pub struct McpCallToolResult {
+    pub content: Vec<McpContent>,
     #[serde(rename = "isError", skip_serializing_if = "Option::is_none")]
     pub is_error: Option<bool>,
+}
+
+impl McpCallToolResult {
+    /// Build a successful text/JSON tool result
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            content: vec![McpContent {
+                content_type: "text".to_string(),
+                text: text.into(),
+            }],
+            is_error: Some(false),
+        }
+    }
+
+    /// Build a successful JSON-serialized tool result
+    pub fn json_value(value: &serde_json::Value) -> Self {
+        let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
+        Self::text(text)
+    }
+
+    /// Build an error tool result
+    pub fn error(message: impl Into<String>) -> Self {
+        Self {
+            content: vec![McpContent {
+                content_type: "text".to_string(),
+                text: message.into(),
+            }],
+            is_error: Some(true),
+        }
+    }
 }
 
 // ==================== Legacy MCP Request/Response ====================
