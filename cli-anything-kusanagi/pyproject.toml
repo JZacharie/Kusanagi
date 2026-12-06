@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cli-anything-kusanagi"
+version = "0.1.0"
+description = "Agent-native CLI wrapper for the Kusanagi API following the HKUDS/CLI-Anything pattern"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+cli-anything-kusanagi = "cli_anything.kusanagi.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["cli_anything*"]
+
+[tool.setuptools.package-data]
+"cli_anything.kusanagi" = ["skills/*.md", "*.md"]
