@@ -1165,12 +1165,13 @@ const NewsManager = {
             const config = this.getSourceConfig(source);
             const isActive = this.currentFilter === source;
 
+            const safeSource = this.escapeHtml(source);
             html += `
                 <div class="stat-box ${isActive ? 'active-filter' : ''}" 
-                     onclick="filterNews('${source}')"
-                     style="cursor: pointer; transition: all 0.2s; border-color: ${config.color}; ${isActive ? 'background: rgba(255,255,255,0.1); box-shadow: 0 0 10px ' + config.color : ''}">
+                     onclick="filterNews('${safeSource}')"
+                     style="cursor: pointer; transition: all 0.2s; border-color: ${this.escapeHtml(config.color)}; ${isActive ? 'background: rgba(255,255,255,0.1); box-shadow: 0 0 10px ' + this.escapeHtml(config.color) : ''}">
                     <div class="stat-value">${count}</div>
-                    <div class="stat-label">${config.icon} ${config.label}</div>
+                    <div class="stat-label">${this.escapeHtml(config.icon)} ${this.escapeHtml(config.label)}</div>
                 </div>
             `;
         });
@@ -1353,27 +1354,58 @@ const NewsManager = {
     },
 
     /**
+     * Escape HTML special characters to prevent XSS
+     */
+    escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    },
+
+    /**
+     * Allow only http/https URLs for external links
+     */
+    sanitizeUrl(url) {
+        if (!url) return '#';
+        try {
+            const parsed = new URL(String(url), window.location.origin);
+            if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                return parsed.href;
+            }
+        } catch (_) {
+            // Fall through to safe default
+        }
+        return '#';
+    },
+
+    /**
      * Render single news card
      */
     renderNewsCard(item) {
-        const config = this.getSourceConfig(item.source);
+        const config = this.getSourceConfig(item.source || 'unknown');
 
-        const color = config.color;
-        const icon = config.icon;
-        const label = config.label;
+        const color = this.escapeHtml(config.color);
+        const icon = this.escapeHtml(config.icon);
+        const label = this.escapeHtml(config.label);
 
         const date = new Date(item.published_at);
-        const timeAgo = this.formatTimeAgo(date);
+        const timeAgo = this.escapeHtml(this.formatTimeAgo(date));
 
         // Use translated title/description if available for current locale
         const currentLang = typeof LocaleManager !== 'undefined' ? LocaleManager.currentLocale : 'en';
         const translation = item.translations ? item.translations[currentLang] : null;
 
-        const title = translation ? translation.title : item.title;
-        const description = (translation && translation.description) ? translation.description : item.description;
+        const rawTitle = translation ? translation.title : item.title;
+        const rawDescription = (translation && translation.description) ? translation.description : item.description;
 
+        const title = this.escapeHtml(rawTitle);
         const modeClass = this.viewMode === 'list' ? 'list-mode' : (this.viewMode === 'inline' ? 'inline-mode' : (this.viewMode === 'introviews' ? 'introviews-mode' : ''));
-        const descText = description ? (this.viewMode === 'introviews' ? description : this.truncate(description, 150)) : '';
+        const descText = rawDescription ? this.escapeHtml(this.viewMode === 'introviews' ? rawDescription : this.truncate(rawDescription, 150)) : '';
+        const safeUrl = this.escapeHtml(this.sanitizeUrl(item.url));
 
         return `
             <div class="news-card ${modeClass}" style="border-color: ${color};">
@@ -1384,16 +1416,16 @@ const NewsManager = {
                     <span class="news-time">${timeAgo}</span>
                 </div>
                 <h3 class="news-title">
-                    <a href="${item.url}" target="_blank" rel="noopener noreferrer">
+                    <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">
                         ${title}
                     </a>
                 </h3>
                 ${descText ? `<p class="news-description">${descText}</p>` : ''}
                 <div class="news-footer">
-                    ${item.score ? `<span class="news-score">⭐ ${item.score}</span>` : ''}
+                    ${item.score ? `<span class="news-score">⭐ ${this.escapeHtml(item.score)}</span>` : ''}
                     ${item.tags && item.tags.length > 0 ? `
                         <div class="news-tags">
-                            ${item.tags.slice(0, 5).map(tag => `<span class="news-tag">#${tag}</span>`).join('')}
+                            ${item.tags.slice(0, 5).map(tag => `<span class="news-tag">#${this.escapeHtml(tag)}</span>`).join('')}
                         </div>
                     ` : ''}
                 </div>
@@ -1436,7 +1468,7 @@ const NewsManager = {
         container.innerHTML = `
             <div class="error-state" style="text-align: center; padding: 3rem;">
                 <span class="error-icon" style="font-size: 3rem;">⚠️</span>
-                <p>Failed to load news: ${message}</p>
+                <p>Failed to load news: ${this.escapeHtml(message)}</p>
                 <button onclick="NewsManager.fetchNews()" class="cyber-btn">Retry</button>
             </div>
         `;
