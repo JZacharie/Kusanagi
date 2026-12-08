@@ -475,38 +475,45 @@ async fn fetch_hackernews(client: &Client) -> Result<Vec<Value>, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let mut news_items = Vec::new();
+    let news_items: Vec<Value> = futures::stream::iter(story_ids.into_iter().take(50))
+        .map(|story_id| {
+            let client = client.clone();
+            async move {
+                let item_url = format!(
+                    "https://hacker-news.firebaseio.com/v0/item/{}.json",
+                    story_id
+                );
+                let story_res = client.get(&item_url).send().await.ok()?;
+                let story = story_res.json::<Value>().await.ok()?;
 
-    // Take top 50
-    for &story_id in story_ids.iter().take(50) {
-        if let Ok(story_res) = client
-            .get(format!(
-                "https://hacker-news.firebaseio.com/v0/item/{}.json",
-                story_id
-            ))
-            .send()
-            .await
-        {
-            if let Ok(story) = story_res.json::<Value>().await {
-                // Convert unix timestamp to RFC3339
+                let title = story["title"].as_str()?;
+                let url = story["url"]
+                    .as_str()
+                    .filter(|u| !u.is_empty())
+                    .map(|u| u.to_string())
+                    .unwrap_or_else(|| {
+                        format!("https://news.ycombinator.com/item?id={}", story_id)
+                    });
+
                 let time = story["time"].as_i64().unwrap_or(0);
-                let published_at = if let Some(dt) = DateTime::from_timestamp(time, 0) {
-                    dt.to_rfc3339()
-                } else {
-                    Utc::now().to_rfc3339()
-                };
+                let published_at = DateTime::from_timestamp(time, 0)
+                    .unwrap_or_else(Utc::now)
+                    .to_rfc3339();
 
-                news_items.push(json!({
-                    "title": story["title"],
-                    "url": story["url"],
+                Some(json!({
+                    "title": title,
+                    "url": url,
                     "score": story["score"],
                     "published_at": published_at,
                     "source": "hackernews",
                     "icon": "🟠"
-                }));
+                }))
             }
-        }
-    }
+        })
+        .buffer_unordered(10)
+        .filter_map(|item| async move { item })
+        .collect()
+        .await;
 
     Ok(news_items)
 }
@@ -989,31 +996,64 @@ fn strip_tags(text: &str) -> String {
     result
 }
 
+/// Returns true if the news source is already published in French and does not need translation.
+fn is_french_source(source: &str) -> bool {
+    matches!(
+        source,
+        "korben"
+            | "lemonde"
+            | "franceinfo"
+            | "lefigaro"
+            | "liberation"
+            | "onu"
+            | "lemagit"
+            | "usine-digitale"
+            | "frandroid"
+            | "journaldugeek"
+            | "silicon"
+            | "next-ink"
+            | "leprogres"
+            | "rue89lyon"
+            | "linflux"
+            | "lyoncapitale"
+            | "grandlyon"
+    )
+}
+
 async fn translate_news_items(
     items: Vec<Value>,
     s3_info: Option<(S3Client, String)>,
 ) -> Vec<Value> {
-    tracing::info!(
-        "🌐 Translating {} news items to French via LiteLLM...",
-        items.len()
-    );
+    let api_key = std::env::var("NEWS_LLM_API_KEY")
+        .ok()
+        .or_else(|| std::env::var("LLM_API_KEY").ok())
+        .filter(|k| !k.trim().is_empty());
 
-    let config = LlmConfig {
-        provider: LlmProvider::Litellm,
-        base_url: std::env::var("NEWS_LLM_URL")
-            .or_else(|_| std::env::var("LLM_BASE_URL"))
-            .or_else(|_| std::env::var("LITELLM_URL"))
-            .unwrap_or_else(|_| "http://litellm.litellm.svc.cluster.local:4000".to_string()),
-        api_key: std::env::var("NEWS_LLM_API_KEY")
-            .ok()
-            .or_else(|| std::env::var("LLM_API_KEY").ok())
-            .or_else(|| Some("sk-_RvgpIOa1V3lXLs3Ok3Rxw".to_string())),
-        model: std::env::var("NEWS_LLM_MODEL")
-            .or_else(|_| std::env::var("LLM_MODEL"))
-            .unwrap_or_else(|_| "gpt-oss-120b".to_string()),
-        temperature: 0.3,
-        max_tokens: 2000,
-        ..Default::default()
+    let llm_service = if let Some(key) = api_key {
+        let config = LlmConfig {
+            provider: LlmProvider::Litellm,
+            base_url: std::env::var("NEWS_LLM_URL")
+                .or_else(|_| std::env::var("LLM_BASE_URL"))
+                .or_else(|_| std::env::var("LITELLM_URL"))
+                .unwrap_or_else(|_| "http://litellm.litellm.svc.cluster.local:4000".to_string()),
+            api_key: Some(key),
+            model: std::env::var("NEWS_LLM_MODEL")
+                .or_else(|_| std::env::var("LLM_MODEL"))
+                .unwrap_or_else(|_| "gpt-oss-120b".to_string()),
+            temperature: 0.3,
+            max_tokens: 2000,
+            ..Default::default()
+        };
+        tracing::info!(
+            "🌐 Translating non-French news items via LiteLLM (model={})...",
+            config.model
+        );
+        Some(Arc::new(LlmService::with_config(config)))
+    } else {
+        tracing::warn!(
+            "⚠️  No NEWS_LLM_API_KEY or LLM_API_KEY configured — skipping news translation"
+        );
+        None
     };
 
     let debug_mode = std::env::var("NEWS_LLM_DEBUG").unwrap_or_default() == "true";
@@ -1023,61 +1063,69 @@ async fn translate_news_items(
         .unwrap_or(1); // Reduced from 3 to 1 to avoid overwhelming Ollama
 
     tracing::info!(
-        "🚀 Translation config: model={}, concurrency={}, debug={}",
-        config.model,
+        "🚀 Translation config: enabled={}, concurrency={}, debug={}",
+        llm_service.is_some(),
         concurrency,
         debug_mode
     );
 
-    let llm_service = Arc::new(LlmService::with_config(config));
     let semaphore = Arc::new(Semaphore::new(concurrency)); // Max concurrent requests
     let s3_info = s3_info.map(|(c, b)| (Arc::new(c), Arc::new(b)));
 
     let mut tasks = FuturesUnordered::new();
 
     for mut item in items.into_iter() {
-        let llm_service = Arc::clone(&llm_service);
+        let llm_service = llm_service.clone();
         let semaphore = Arc::clone(&semaphore);
         let s3_info = s3_info.clone();
 
         tasks.push(tokio::spawn(async move {
-            let _permit = semaphore.acquire().await.unwrap();
+            let source = item["source"].as_str().unwrap_or("");
+            if let Some(llm_service) = llm_service.filter(|_| !is_french_source(source)) {
+                let _permit = semaphore.acquire().await.unwrap();
 
-            let title = item["title"].as_str().unwrap_or("").to_string();
-            let description = item["description"].as_str().unwrap_or("").to_string();
+                let title = item["title"].as_str().unwrap_or("").to_string();
+                let description = item["description"].as_str().unwrap_or("").to_string();
 
-            if !title.is_empty() {
-                let prompt = format!("Translate the following news title to French. Return ONLY the translated text, no comments, no quotes:\n\n{}", title);
-                if debug_mode {
-                    tracing::info!("📝 [LLM DEBUG] Prompt Title: {}", prompt);
-                }
-                match llm_service.complete(&prompt).await {
-                    Ok(translated_title) => {
-                        if debug_mode {
-                            tracing::info!("✨ [LLM DEBUG] Translated Title: {}", translated_title);
+                if !title.is_empty() {
+                    let prompt = format!("Translate the following news title to French. Return ONLY the translated text, no comments, no quotes:\n\n{}", title);
+                    if debug_mode {
+                        tracing::info!("📝 [LLM DEBUG] Prompt Title: {}", prompt);
+                    }
+                    match llm_service.complete(&prompt).await {
+                        Ok(translated_title) => {
+                            if debug_mode {
+                                tracing::info!(
+                                    "✨ [LLM DEBUG] Translated Title: {}",
+                                    translated_title
+                                );
+                            }
+                            item["title"] = json!(translated_title);
                         }
-                        item["title"] = json!(translated_title);
-                    }
-                    Err(e) => {
-                        tracing::error!("❌ [LLM ERROR] Title translation failed: {}", e);
-                    }
-                }
-            }
-
-            if !description.is_empty() {
-                let prompt = format!("Translate the following news description to French. Return ONLY the translated text, no comments, no quotes:\n\n{}", description);
-                if debug_mode {
-                    tracing::info!("📝 [LLM DEBUG] Prompt Desc: {}", prompt);
-                }
-                match llm_service.complete(&prompt).await {
-                    Ok(translated_desc) => {
-                        if debug_mode {
-                            tracing::info!("✨ [LLM DEBUG] Translated Desc: {}", translated_desc);
+                        Err(e) => {
+                            tracing::error!("❌ [LLM ERROR] Title translation failed: {}", e);
                         }
-                        item["description"] = json!(translated_desc);
                     }
-                    Err(e) => {
-                        tracing::error!("❌ [LLM ERROR] Description translation failed: {}", e);
+                }
+
+                if !description.is_empty() {
+                    let prompt = format!("Translate the following news description to French. Return ONLY the translated text, no comments, no quotes:\n\n{}", description);
+                    if debug_mode {
+                        tracing::info!("📝 [LLM DEBUG] Prompt Desc: {}", prompt);
+                    }
+                    match llm_service.complete(&prompt).await {
+                        Ok(translated_desc) => {
+                            if debug_mode {
+                                tracing::info!(
+                                    "✨ [LLM DEBUG] Translated Desc: {}",
+                                    translated_desc
+                                );
+                            }
+                            item["description"] = json!(translated_desc);
+                        }
+                        Err(e) => {
+                            tracing::error!("❌ [LLM ERROR] Description translation failed: {}", e);
+                        }
                     }
                 }
             }
@@ -1142,4 +1190,46 @@ fn get_fallback_news() -> Vec<Value> {
             "tags": ["cncf", "cloud-native", "announcement"]
         }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn french_sources_skip_translation() {
+        for src in [
+            "korben",
+            "lemonde",
+            "franceinfo",
+            "lefigaro",
+            "liberation",
+            "onu",
+            "lemagit",
+            "usine-digitale",
+            "frandroid",
+            "journaldugeek",
+            "silicon",
+            "next-ink",
+            "leprogres",
+            "rue89lyon",
+            "linflux",
+            "lyoncapitale",
+            "grandlyon",
+        ] {
+            assert!(is_french_source(src), "{src} should be detected as French");
+        }
+
+        for src in [
+            "hackernews",
+            "github",
+            "cncf",
+            "kubernetes",
+            "rust",
+            "aws",
+            "zdnet",
+        ] {
+            assert!(!is_french_source(src), "{src} should require translation");
+        }
+    }
 }
