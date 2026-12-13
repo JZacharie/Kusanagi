@@ -32,7 +32,7 @@ jobs:
   # ============================================================================
   fast-check:
     name: ⚡ Quick Validation
-    runs-on: ubuntu-latest
+    runs-on: kusanagi-runner
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -68,7 +68,7 @@ jobs:
   # ============================================================================
   security:
     name: 🔒 Security Audit
-    runs-on: ubuntu-latest
+    runs-on: kusanagi-runner
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -86,7 +86,7 @@ jobs:
   # Optimisation : On compile le binaire hors de Docker pour profiter du cache GitHub Actions
   # ============================================================================
   build-rust:
-    runs-on: ubuntu-22.04
+    runs-on: kusanagi-runner
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -127,7 +127,7 @@ jobs:
   # ============================================================================
   build-docker:
     needs: build-rust
-    runs-on: ubuntu-latest
+    runs-on: kusanagi-runner
     permissions:
       contents: read
       packages: write
@@ -199,7 +199,7 @@ jobs:
   deploy:
     name: 🚢 Deploy to Cluster
     needs: [build-docker]
-    runs-on: ubuntu-latest
+    runs-on: kusanagi-runner
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment:
       name: Dev
