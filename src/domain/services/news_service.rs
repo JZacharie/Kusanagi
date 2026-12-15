@@ -1,7 +1,7 @@
 use aws_sdk_s3::Client as S3Client;
 use chrono::{DateTime, Duration, Utc};
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::domain::entities::llm::{LlmConfig, LlmProvider};
 use crate::domain::services::llm_service::LlmService;
@@ -1426,7 +1426,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_hackernews_ask_hn_fallback_and_partial_errors() {
-        use axum::{extract::Path, http::StatusCode, routing::get, Json, Router};
+        use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
         use std::time::Duration as StdDuration;
 
         let app = Router::new()
@@ -1460,8 +1460,9 @@ mod tests {
                             })),
                         )
                             .into_response(),
-                        "103" => (StatusCode::INTERNAL_SERVER_ERROR, "upstream error")
-                            .into_response(),
+                        "103" => {
+                            (StatusCode::INTERNAL_SERVER_ERROR, "upstream error").into_response()
+                        }
                         "104" => {
                             tokio::time::sleep(StdDuration::from_millis(300)).await;
                             (
@@ -1510,7 +1511,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_hackernews_concurrent_execution_bounded_by_10() {
-        use axum::{extract::Path, routing::get, Json, Router};
+        use axum::{Json, Router, extract::Path, routing::get};
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::Duration as StdDuration;
 
@@ -1575,7 +1576,7 @@ mod tests {
 
     #[tokio::test]
     async fn translate_news_skips_when_api_key_missing_or_empty() {
-        use axum::{routing::post, Json, Router};
+        use axum::{Json, Router, routing::post};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let call_count = Arc::new(AtomicUsize::new(0));
@@ -1624,7 +1625,7 @@ mod tests {
 
     #[tokio::test]
     async fn translate_news_skips_french_sources_and_translates_non_french() {
-        use axum::{routing::post, Json, Router};
+        use axum::{Json, Router, routing::post};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let call_count = Arc::new(AtomicUsize::new(0));
@@ -1690,7 +1691,7 @@ mod tests {
 
     #[tokio::test]
     async fn translate_news_preserves_original_items_on_http_error() {
-        use axum::{http::StatusCode, routing::post, Router};
+        use axum::{Router, http::StatusCode, routing::post};
 
         let app = Router::new().route(
             "/chat/completions",
@@ -1738,10 +1739,7 @@ mod tests {
             "L'IA décryptée : l\u{2019}actu & enjeux \u{00AB}tech\u{00BB}"
         );
         assert_eq!(item["url"], "https://example.com/news?a=1&b=2");
-        assert_eq!(
-            item["description"],
-            "Résumé \u{2013} 100\u{20AC} & plus"
-        );
+        assert_eq!(item["description"], "Résumé \u{2013} 100\u{20AC} & plus");
     }
 
     #[test]
