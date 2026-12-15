@@ -1041,17 +1041,50 @@ async fn translate_news_items(
         .or_else(|| std::env::var("LLM_API_KEY").ok())
         .filter(|k| !k.trim().is_empty());
 
+    let base_url = std::env::var("NEWS_LLM_URL")
+        .or_else(|_| std::env::var("LLM_BASE_URL"))
+        .or_else(|_| std::env::var("LITELLM_URL"))
+        .unwrap_or_else(|_| "http://litellm.litellm.svc.cluster.local:4000".to_string());
+
+    let model = std::env::var("NEWS_LLM_MODEL")
+        .or_else(|_| std::env::var("LLM_MODEL"))
+        .unwrap_or_else(|_| "gpt-oss-120b".to_string());
+
+    let debug_mode = std::env::var("NEWS_LLM_DEBUG").unwrap_or_default() == "true";
+    let concurrency = std::env::var("NEWS_LLM_CONCURRENCY")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(1); // Reduced from 3 to 1 to avoid overwhelming Ollama
+
+    translate_news_items_with_config(
+        items,
+        s3_info,
+        api_key,
+        base_url,
+        model,
+        concurrency,
+        debug_mode,
+    )
+    .await
+}
+
+async fn translate_news_items_with_config(
+    items: Vec<Value>,
+    s3_info: Option<(S3Client, String)>,
+    api_key: Option<String>,
+    base_url: String,
+    model: String,
+    concurrency: usize,
+    debug_mode: bool,
+) -> Vec<Value> {
+    let api_key = api_key.filter(|k| !k.trim().is_empty());
+
     let llm_service = if let Some(key) = api_key {
         let config = LlmConfig {
             provider: LlmProvider::Litellm,
-            base_url: std::env::var("NEWS_LLM_URL")
-                .or_else(|_| std::env::var("LLM_BASE_URL"))
-                .or_else(|_| std::env::var("LITELLM_URL"))
-                .unwrap_or_else(|_| "http://litellm.litellm.svc.cluster.local:4000".to_string()),
+            base_url,
             api_key: Some(key),
-            model: std::env::var("NEWS_LLM_MODEL")
-                .or_else(|_| std::env::var("LLM_MODEL"))
-                .unwrap_or_else(|_| "gpt-oss-120b".to_string()),
+            model,
             temperature: 0.3,
             max_tokens: 2000,
             ..Default::default()
@@ -1068,12 +1101,6 @@ async fn translate_news_items(
         None
     };
 
-    let debug_mode = std::env::var("NEWS_LLM_DEBUG").unwrap_or_default() == "true";
-    let concurrency = std::env::var("NEWS_LLM_CONCURRENCY")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(1); // Reduced from 3 to 1 to avoid overwhelming Ollama
-
     tracing::info!(
         "🚀 Translation config: enabled={}, concurrency={}, debug={}",
         llm_service.is_some(),
@@ -1081,7 +1108,7 @@ async fn translate_news_items(
         debug_mode
     );
 
-    let semaphore = Arc::new(Semaphore::new(concurrency)); // Max concurrent requests
+    let semaphore = Arc::new(Semaphore::new(concurrency.max(1))); // Max concurrent requests
     let s3_info = s3_info.map(|(c, b)| (Arc::new(c), Arc::new(b)));
 
     let mut tasks = FuturesUnordered::new();
@@ -1403,5 +1430,153 @@ mod tests {
             "expected buffer_unordered(10) bound, got {}",
             observed_max
         );
+    }
+
+    #[tokio::test]
+    async fn translate_news_skips_when_api_key_missing_or_empty() {
+        use axum::{routing::post, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let count_clone = Arc::clone(&call_count);
+
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move || {
+                let count = Arc::clone(&count_clone);
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({
+                        "choices": [{"message": {"content": "Traduit"}}]
+                    }))
+                }
+            }),
+        );
+        let base_url = spawn_mock_server(app).await;
+
+        let items = vec![json!({
+            "title": "Breaking Tech News",
+            "description": "English description",
+            "source": "hackernews",
+            "url": "https://example.com/1"
+        })];
+
+        for key in [None, Some("".to_string()), Some("   ".to_string())] {
+            let result = translate_news_items_with_config(
+                items.clone(),
+                None,
+                key,
+                base_url.clone(),
+                "test-model".to_string(),
+                1,
+                false,
+            )
+            .await;
+
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0]["title"], "Breaking Tech News");
+            assert_eq!(result[0]["description"], "English description");
+        }
+
+        assert_eq!(call_count.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn translate_news_skips_french_sources_and_translates_non_french() {
+        use axum::{routing::post, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let count_clone = Arc::clone(&call_count);
+
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move |Json(payload): Json<Value>| {
+                let count = Arc::clone(&count_clone);
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let prompt = payload["messages"][0]["content"].as_str().unwrap_or("");
+                    let translated = if prompt.contains("English Title") {
+                        "Titre Traduit"
+                    } else {
+                        "Description Traduite"
+                    };
+                    Json(json!({
+                        "choices": [{"message": {"content": translated}}]
+                    }))
+                }
+            }),
+        );
+        let base_url = spawn_mock_server(app).await;
+
+        let items = vec![
+            json!({
+                "title": "Actualité Française",
+                "description": "Déjà en français",
+                "source": "korben",
+                "url": "https://korben.info/1"
+            }),
+            json!({
+                "title": "English Title",
+                "description": "English Description",
+                "source": "hackernews",
+                "url": "https://news.ycombinator.com/1"
+            }),
+        ];
+
+        let result = translate_news_items_with_config(
+            items,
+            None,
+            Some("test-api-key".to_string()),
+            base_url,
+            "test-model".to_string(),
+            2,
+            false,
+        )
+        .await;
+
+        assert_eq!(result.len(), 2);
+        assert_eq!(call_count.load(Ordering::SeqCst), 2);
+
+        let fr_item = result.iter().find(|i| i["source"] == "korben").unwrap();
+        assert_eq!(fr_item["title"], "Actualité Française");
+        assert_eq!(fr_item["description"], "Déjà en français");
+
+        let en_item = result.iter().find(|i| i["source"] == "hackernews").unwrap();
+        assert_eq!(en_item["title"], "Titre Traduit");
+        assert_eq!(en_item["description"], "Description Traduite");
+    }
+
+    #[tokio::test]
+    async fn translate_news_preserves_original_items_on_http_error() {
+        use axum::{http::StatusCode, routing::post, Router};
+
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "LiteLLM down") }),
+        );
+        let base_url = spawn_mock_server(app).await;
+
+        let items = vec![json!({
+            "title": "Original English Title",
+            "description": "Original English Desc",
+            "source": "cncf",
+            "url": "https://cncf.io/1"
+        })];
+
+        let result = translate_news_items_with_config(
+            items,
+            None,
+            Some("test-api-key".to_string()),
+            base_url,
+            "test-model".to_string(),
+            1,
+            false,
+        )
+        .await;
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["title"], "Original English Title");
+        assert_eq!(result[0]["description"], "Original English Desc");
     }
 }
