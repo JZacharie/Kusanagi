@@ -464,11 +464,23 @@ async fn create_s3_client() -> Result<S3Client, String> {
 }
 
 async fn fetch_hackernews(client: &Client) -> Result<Vec<Value>, String> {
+    fetch_hackernews_with_base_url(client, "https://hacker-news.firebaseio.com/v0").await
+}
+
+async fn fetch_hackernews_with_base_url(
+    client: &Client,
+    base_url: &str,
+) -> Result<Vec<Value>, String> {
+    let base_url = base_url.trim_end_matches('/');
     let response = client
-        .get("https://hacker-news.firebaseio.com/v0/topstories.json")
+        .get(format!("{}/topstories.json", base_url))
         .send()
         .await
         .map_err(|e| e.to_string())?;
+
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status()));
+    }
 
     let story_ids = response
         .json::<Vec<u64>>()
@@ -478,12 +490,12 @@ async fn fetch_hackernews(client: &Client) -> Result<Vec<Value>, String> {
     let news_items: Vec<Value> = futures::stream::iter(story_ids.into_iter().take(50))
         .map(|story_id| {
             let client = client.clone();
+            let item_url = format!("{}/item/{}.json", base_url, story_id);
             async move {
-                let item_url = format!(
-                    "https://hacker-news.firebaseio.com/v0/item/{}.json",
-                    story_id
-                );
                 let story_res = client.get(&item_url).send().await.ok()?;
+                if !story_res.status().is_success() {
+                    return None;
+                }
                 let story = story_res.json::<Value>().await.ok()?;
 
                 let title = story["title"].as_str()?;
@@ -1231,5 +1243,165 @@ mod tests {
         ] {
             assert!(!is_french_source(src), "{src} should require translation");
         }
+    }
+
+    async fn spawn_mock_server(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock listener");
+        let addr = listener.local_addr().expect("mock local_addr");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve mock");
+        });
+        format!("http://{}", addr)
+    }
+
+    #[tokio::test]
+    async fn fetch_hackernews_ask_hn_fallback_and_partial_errors() {
+        use axum::{extract::Path, http::StatusCode, routing::get, Json, Router};
+        use std::time::Duration as StdDuration;
+
+        let app = Router::new()
+            .route(
+                "/topstories.json",
+                get(|| async { Json(json!([101, 102, 103, 104])) }),
+            )
+            .route(
+                "/item/{file}",
+                get(|Path(file): Path<String>| async move {
+                    let id = file.trim_end_matches(".json");
+                    match id {
+                        "101" => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "id": 101,
+                                "title": "Regular Story",
+                                "url": "https://example.com/story-101",
+                                "score": 42,
+                                "time": 1700000000
+                            })),
+                        )
+                            .into_response(),
+                        "102" => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "id": 102,
+                                "title": "Ask HN: Best Rust practices?",
+                                "score": 15,
+                                "time": 1700000100
+                            })),
+                        )
+                            .into_response(),
+                        "103" => (StatusCode::INTERNAL_SERVER_ERROR, "upstream error")
+                            .into_response(),
+                        "104" => {
+                            tokio::time::sleep(StdDuration::from_millis(300)).await;
+                            (
+                                StatusCode::OK,
+                                Json(json!({
+                                    "id": 104,
+                                    "title": "Slow Story",
+                                    "url": "https://example.com/slow",
+                                    "score": 1,
+                                    "time": 1700000200
+                                })),
+                            )
+                                .into_response()
+                        }
+                        _ => (StatusCode::NOT_FOUND, "not found").into_response(),
+                    }
+                }),
+            );
+
+        use axum::response::IntoResponse;
+        let base_url = spawn_mock_server(app).await;
+        let client = Client::builder()
+            .timeout(StdDuration::from_millis(120))
+            .build()
+            .expect("build client");
+
+        let items = fetch_hackernews_with_base_url(&client, &base_url)
+            .await
+            .expect("fetch_hackernews should succeed despite partial item failures");
+
+        assert_eq!(items.len(), 2);
+
+        let regular = items
+            .iter()
+            .find(|i| i["title"] == "Regular Story")
+            .expect("regular story present");
+        assert_eq!(regular["url"], "https://example.com/story-101");
+        assert_eq!(regular["source"], "hackernews");
+
+        let ask_hn = items
+            .iter()
+            .find(|i| i["title"] == "Ask HN: Best Rust practices?")
+            .expect("Ask HN story present");
+        assert_eq!(ask_hn["url"], "https://news.ycombinator.com/item?id=102");
+    }
+
+    #[tokio::test]
+    async fn fetch_hackernews_concurrent_execution_bounded_by_10() {
+        use axum::{extract::Path, routing::get, Json, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration as StdDuration;
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_concurrent = Arc::new(AtomicUsize::new(0));
+        let ids: Vec<u64> = (1..=25).collect();
+
+        let active_clone = Arc::clone(&active);
+        let max_clone = Arc::clone(&max_concurrent);
+
+        let app = Router::new()
+            .route(
+                "/topstories.json",
+                get(move || {
+                    let ids = ids.clone();
+                    async move { Json(ids) }
+                }),
+            )
+            .route(
+                "/item/{file}",
+                get(move |Path(file): Path<String>| {
+                    let active = Arc::clone(&active_clone);
+                    let max_concurrent = Arc::clone(&max_clone);
+                    async move {
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_concurrent.fetch_max(current, Ordering::SeqCst);
+                        tokio::time::sleep(StdDuration::from_millis(40)).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+
+                        let id = file.trim_end_matches(".json");
+                        Json(json!({
+                            "id": id.parse::<u64>().unwrap_or(0),
+                            "title": format!("Story {}", id),
+                            "url": format!("https://example.com/{}", id),
+                            "score": 10,
+                            "time": 1700000000
+                        }))
+                    }
+                }),
+            );
+
+        let base_url = spawn_mock_server(app).await;
+        let client = Client::new();
+
+        let items = fetch_hackernews_with_base_url(&client, &base_url)
+            .await
+            .expect("fetch_hackernews should succeed");
+
+        assert_eq!(items.len(), 25);
+        let observed_max = max_concurrent.load(Ordering::SeqCst);
+        assert!(
+            observed_max > 1,
+            "expected concurrent execution (>1), got {}",
+            observed_max
+        );
+        assert!(
+            observed_max <= 10,
+            "expected buffer_unordered(10) bound, got {}",
+            observed_max
+        );
     }
 }
