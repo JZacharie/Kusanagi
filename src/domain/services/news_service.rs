@@ -536,13 +536,81 @@ async fn fetch_korben(client: &Client) -> Result<Vec<Value>, String> {
 
 async fn fetch_github_trending(client: &Client) -> Result<Vec<Value>, String> {
     // GitHub trending doesn't have an official RSS, using a community service
-    fetch_rss_feed(
+    let items = fetch_rss_feed(
         client,
         "https://mshibanami.github.io/GitHubTrendingRSS/daily/all.xml",
         "github",
         "🟣",
     )
-    .await
+    .await?;
+
+    let extra_blocked = std::env::var("NEWS_GITHUB_BLOCKED_KEYWORDS").ok();
+    Ok(filter_nsfw_github_items(items, extra_blocked.as_deref()))
+}
+
+const DEFAULT_NSFW_KEYWORDS: &[&str] = &[
+    "nsfw",
+    "hentai",
+    "porn",
+    "pornhub",
+    "xxx",
+    "erotic",
+    "erotica",
+    "nude",
+    "nudity",
+    "sex",
+    "onlyfans",
+    "lewd",
+    "ecchi",
+    "fetish",
+    "adult-only",
+];
+
+fn contains_blocked_keyword(text: &str, keywords: &[String]) -> bool {
+    let lower = text.to_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    keywords.iter().any(|kw| {
+        let kw_lower = kw.trim().to_lowercase();
+        if kw_lower.is_empty() {
+            return false;
+        }
+        if kw_lower.contains('-') || kw_lower.contains('_') || kw_lower.contains(' ') {
+            lower.contains(&kw_lower)
+        } else {
+            tokens.iter().any(|t| *t == kw_lower)
+        }
+    })
+}
+
+fn filter_nsfw_github_items(items: Vec<Value>, extra_blocked: Option<&str>) -> Vec<Value> {
+    let mut keywords: Vec<String> = DEFAULT_NSFW_KEYWORDS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    if let Some(extra) = extra_blocked {
+        for kw in extra.split(',') {
+            let trimmed = kw.trim();
+            if !trimmed.is_empty() {
+                keywords.push(trimmed.to_string());
+            }
+        }
+    }
+
+    items
+        .into_iter()
+        .filter(|item| {
+            let title = item["title"].as_str().unwrap_or("");
+            let url = item["url"].as_str().unwrap_or("");
+            let description = item["description"].as_str().unwrap_or("");
+            !(contains_blocked_keyword(title, &keywords)
+                || contains_blocked_keyword(url, &keywords)
+                || contains_blocked_keyword(description, &keywords))
+        })
+        .collect()
 }
 
 async fn fetch_cncf(client: &Client) -> Result<Vec<Value>, String> {
@@ -847,7 +915,8 @@ fn parse_item_block(block: &str, source_name: &str, icon: &str, is_atom: bool) -
     } else {
         // RSS links: <link>...</link>
         extract_tag_content(block, "link")
-    };
+    }
+    .map(|u| clean_html(&u));
 
     // Attempt to extract description/summary
     let description = if is_atom {
@@ -975,21 +1044,93 @@ fn extract_attr_from_fragment(fragment: &str, attr_name: &str) -> Option<String>
     None
 }
 
+fn decode_html_entities(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(amp_pos) = rest.find('&') {
+        result.push_str(&rest[..amp_pos]);
+        let after_amp = &rest[amp_pos..];
+
+        if let Some(semi_pos) = after_amp[1..].find(';').filter(|&p| p <= 12) {
+            let entity = &after_amp[1..1 + semi_pos];
+            if let Some(decoded) = decode_single_entity(entity) {
+                result.push_str(&decoded);
+                rest = &after_amp[1 + semi_pos + 1..];
+                continue;
+            }
+        }
+
+        result.push('&');
+        rest = &after_amp[1..];
+    }
+
+    result.push_str(rest);
+    result
+}
+
+fn decode_single_entity(entity: &str) -> Option<String> {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        let code = u32::from_str_radix(hex, 16).ok()?;
+        if code == 0xA0 {
+            return Some(" ".to_string());
+        }
+        return char::from_u32(code).map(|c| c.to_string());
+    }
+
+    if let Some(dec) = entity.strip_prefix('#') {
+        let code = dec.parse::<u32>().ok()?;
+        if code == 160 {
+            return Some(" ".to_string());
+        }
+        return char::from_u32(code).map(|c| c.to_string());
+    }
+
+    let mapped = match entity {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "nbsp" => " ",
+        "lsquo" => "\u{2018}",
+        "rsquo" => "\u{2019}",
+        "ldquo" => "\u{201C}",
+        "rdquo" => "\u{201D}",
+        "laquo" => "\u{00AB}",
+        "raquo" => "\u{00BB}",
+        "ndash" => "\u{2013}",
+        "mdash" => "\u{2014}",
+        "hellip" => "\u{2026}",
+        "euro" => "\u{20AC}",
+        "eacute" => "é",
+        "egrave" => "è",
+        "ecirc" => "ê",
+        "agrave" => "à",
+        "acirc" => "â",
+        "ccedil" => "ç",
+        "ugrave" => "ù",
+        "ucirc" => "û",
+        "ocirc" => "ô",
+        "icirc" => "î",
+        "iuml" => "ï",
+        "Eacute" => "É",
+        "Egrave" => "È",
+        "Agrave" => "À",
+        "Ccedil" => "Ç",
+        _ => return None,
+    };
+
+    Some(mapped.to_string())
+}
+
 fn clean_html(text: &str) -> String {
     // Remove CDATA wrappers
     let text = text.replace("<![CDATA[", "").replace("]]>", "");
-
-    // Decode entities
-    let text = text
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#039;", "'")
-        .replace("&nbsp;", " ");
-
-    text.trim().to_string()
+    decode_html_entities(&text).trim().to_string()
 }
 
 fn strip_tags(text: &str) -> String {
@@ -1578,5 +1719,66 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0]["title"], "Original English Title");
         assert_eq!(result[0]["description"], "Original English Desc");
+    }
+
+    #[test]
+    fn clean_html_decodes_named_decimal_and_hex_entities_in_rss_item() {
+        let block = r#"
+            <item>
+                <title>L&#x27;IA d&#xE9;crypt&#xE9;e&#xA0;: l&#8217;actu &amp; enjeux &laquo;tech&raquo;</title>
+                <link>https://example.com/news?a=1&amp;b=2</link>
+                <description>&lt;p&gt;R&eacute;sum&eacute; &#8211; 100&euro; &amp; plus&lt;/p&gt;</description>
+                <pubDate>Tue, 15 Dec 2026 10:00:00 +0000</pubDate>
+            </item>
+        "#;
+
+        let item = parse_item_block(block, "franceinfo", "🇫🇷", false).expect("valid RSS item");
+        assert_eq!(
+            item["title"],
+            "L'IA décryptée : l\u{2019}actu & enjeux \u{00AB}tech\u{00BB}"
+        );
+        assert_eq!(item["url"], "https://example.com/news?a=1&b=2");
+        assert_eq!(
+            item["description"],
+            "Résumé \u{2013} 100\u{20AC} & plus"
+        );
+    }
+
+    #[test]
+    fn filter_nsfw_github_items_blocks_nsfw_and_keeps_safe_repos() {
+        let items = vec![
+            json!({
+                "title": "twobirdsfly/Hentai-Park",
+                "url": "https://github.com/twobirdsfly/Hentai-Park",
+                "description": "Some NSFW content",
+                "source": "github"
+            }),
+            json!({
+                "title": "tokio-rs/tokio",
+                "url": "https://github.com/tokio-rs/tokio",
+                "description": "A runtime for writing reliable asynchronous applications",
+                "source": "github"
+            }),
+            json!({
+                "title": "essex-dev/sextant",
+                "url": "https://github.com/essex-dev/sextant",
+                "description": "Navigation tool",
+                "source": "github"
+            }),
+            json!({
+                "title": "custom/forbidden-repo",
+                "url": "https://github.com/custom/forbidden-repo",
+                "description": "Blocked by custom keyword",
+                "source": "github"
+            }),
+        ];
+
+        let filtered = filter_nsfw_github_items(items, Some("forbidden"));
+        let titles: Vec<&str> = filtered
+            .iter()
+            .filter_map(|i| i["title"].as_str())
+            .collect();
+
+        assert_eq!(titles, vec!["tokio-rs/tokio", "essex-dev/sextant"]);
     }
 }
