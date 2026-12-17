@@ -27,11 +27,12 @@ env:
 
 jobs:
   # ============================================================================
-  # Phase 1: Validation Rapide
-  # Exécution des étapes de validation : linter (clippy), compilation (check), tests (workspace) et audit de dépendances
+  # Phase 0: Précompilation et mise en cache des dépendances Rust
+  # Précompile les modules externes (release + debug/tests) indexés sur Cargo.lock
+  # afin que fast-check et build-rust ne compilent que le code de Kusanagi.
   # ============================================================================
-  fast-check:
-    name: ⚡ Quick Validation
+  precompile-deps:
+    name: 📦 Precompile Dependencies
     runs-on: kusanagi-runner
     steps:
       - name: Checkout
@@ -42,10 +43,68 @@ jobs:
         with:
           toolchain: 1.95
 
-      - name: Cache Rust
-        uses: swatinem/rust-cache@v2
+      - name: Cache precompiled dependencies
+        id: deps-cache
+        uses: actions/cache@v4
         with:
-          shared-key: "kusanagi"
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: kusanagi-deps-${{ runner.os }}-rust1.95-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            kusanagi-deps-${{ runner.os }}-rust1.95-
+
+      - name: Install mold linker
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: sudo apt-get update && sudo apt-get install -y mold clang
+
+      - name: Precompile dependencies (release & debug/test)
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        env:
+          RUSTFLAGS: "-C target-cpu=x86-64 -C link-arg=-fuse-ld=mold"
+          CFLAGS: "-march=x86-64"
+          CXXFLAGS: "-march=x86-64"
+        run: |
+          rm -rf src tests
+          mkdir -p src
+          echo "pub fn _dummy() {}" > src/lib.rs
+          echo "fn main() {}" > src/main.rs
+          cargo build --release --bin kusanagi
+          cargo test --workspace --no-run
+          rm -rf target/*/.fingerprint/kusanagi-* target/*/deps/kusanagi* target/*/deps/libkusanagi* target/*/kusanagi*
+
+  # ============================================================================
+  # Phase 1: Validation Rapide
+  # Exécution des étapes de validation : linter (clippy), compilation (check), tests (workspace) et audit de dépendances
+  # ============================================================================
+  fast-check:
+    name: ⚡ Quick Validation
+    needs: precompile-deps
+    runs-on: kusanagi-runner
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.95
+
+      - name: Restore precompiled dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: kusanagi-deps-${{ runner.os }}-rust1.95-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            kusanagi-deps-${{ runner.os }}-rust1.95-
 
       - name: Run clippy
         run: cargo clippy -- -D warnings
@@ -86,20 +145,29 @@ jobs:
   # Optimisation : On compile le binaire hors de Docker pour profiter du cache GitHub Actions
   # ============================================================================
   build-rust:
+    needs: precompile-deps
     runs-on: kusanagi-runner
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Rust with cache
+      - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.95
 
-      - name: Cache Rust
-        uses: swatinem/rust-cache@v2
+      - name: Restore precompiled dependencies
+        uses: actions/cache/restore@v4
         with:
-          shared-key: "kusanagi"
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: kusanagi-deps-${{ runner.os }}-rust1.95-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            kusanagi-deps-${{ runner.os }}-rust1.95-
 
       - name: Install mold linker
         run: sudo apt-get update && sudo apt-get install -y mold clang
