@@ -50,6 +50,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires live k8s cluster with ingress read RBAC"]
     async fn test_get_ingress_real() {
         kusanagi::init::setup_rustls();
         if let Ok(client) = kube::Client::try_default().await {
