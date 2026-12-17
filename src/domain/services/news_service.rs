@@ -1,7 +1,7 @@
 use aws_sdk_s3::Client as S3Client;
 use chrono::{DateTime, Duration, Utc};
 use reqwest::Client;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::domain::entities::llm::{LlmConfig, LlmProvider};
 use crate::domain::services::llm_service::LlmService;
@@ -464,11 +464,23 @@ async fn create_s3_client() -> Result<S3Client, String> {
 }
 
 async fn fetch_hackernews(client: &Client) -> Result<Vec<Value>, String> {
+    fetch_hackernews_with_base_url(client, "https://hacker-news.firebaseio.com/v0").await
+}
+
+async fn fetch_hackernews_with_base_url(
+    client: &Client,
+    base_url: &str,
+) -> Result<Vec<Value>, String> {
+    let base_url = base_url.trim_end_matches('/');
     let response = client
-        .get("https://hacker-news.firebaseio.com/v0/topstories.json")
+        .get(format!("{}/topstories.json", base_url))
         .send()
         .await
         .map_err(|e| e.to_string())?;
+
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status()));
+    }
 
     let story_ids = response
         .json::<Vec<u64>>()
@@ -478,12 +490,12 @@ async fn fetch_hackernews(client: &Client) -> Result<Vec<Value>, String> {
     let news_items: Vec<Value> = futures::stream::iter(story_ids.into_iter().take(50))
         .map(|story_id| {
             let client = client.clone();
+            let item_url = format!("{}/item/{}.json", base_url, story_id);
             async move {
-                let item_url = format!(
-                    "https://hacker-news.firebaseio.com/v0/item/{}.json",
-                    story_id
-                );
                 let story_res = client.get(&item_url).send().await.ok()?;
+                if !story_res.status().is_success() {
+                    return None;
+                }
                 let story = story_res.json::<Value>().await.ok()?;
 
                 let title = story["title"].as_str()?;
@@ -524,13 +536,81 @@ async fn fetch_korben(client: &Client) -> Result<Vec<Value>, String> {
 
 async fn fetch_github_trending(client: &Client) -> Result<Vec<Value>, String> {
     // GitHub trending doesn't have an official RSS, using a community service
-    fetch_rss_feed(
+    let items = fetch_rss_feed(
         client,
         "https://mshibanami.github.io/GitHubTrendingRSS/daily/all.xml",
         "github",
         "🟣",
     )
-    .await
+    .await?;
+
+    let extra_blocked = std::env::var("NEWS_GITHUB_BLOCKED_KEYWORDS").ok();
+    Ok(filter_nsfw_github_items(items, extra_blocked.as_deref()))
+}
+
+const DEFAULT_NSFW_KEYWORDS: &[&str] = &[
+    "nsfw",
+    "hentai",
+    "porn",
+    "pornhub",
+    "xxx",
+    "erotic",
+    "erotica",
+    "nude",
+    "nudity",
+    "sex",
+    "onlyfans",
+    "lewd",
+    "ecchi",
+    "fetish",
+    "adult-only",
+];
+
+fn contains_blocked_keyword(text: &str, keywords: &[String]) -> bool {
+    let lower = text.to_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+
+    keywords.iter().any(|kw| {
+        let kw_lower = kw.trim().to_lowercase();
+        if kw_lower.is_empty() {
+            return false;
+        }
+        if kw_lower.contains('-') || kw_lower.contains('_') || kw_lower.contains(' ') {
+            lower.contains(&kw_lower)
+        } else {
+            tokens.iter().any(|t| *t == kw_lower)
+        }
+    })
+}
+
+fn filter_nsfw_github_items(items: Vec<Value>, extra_blocked: Option<&str>) -> Vec<Value> {
+    let mut keywords: Vec<String> = DEFAULT_NSFW_KEYWORDS
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    if let Some(extra) = extra_blocked {
+        for kw in extra.split(',') {
+            let trimmed = kw.trim();
+            if !trimmed.is_empty() {
+                keywords.push(trimmed.to_string());
+            }
+        }
+    }
+
+    items
+        .into_iter()
+        .filter(|item| {
+            let title = item["title"].as_str().unwrap_or("");
+            let url = item["url"].as_str().unwrap_or("");
+            let description = item["description"].as_str().unwrap_or("");
+            !(contains_blocked_keyword(title, &keywords)
+                || contains_blocked_keyword(url, &keywords)
+                || contains_blocked_keyword(description, &keywords))
+        })
+        .collect()
 }
 
 async fn fetch_cncf(client: &Client) -> Result<Vec<Value>, String> {
@@ -835,7 +915,8 @@ fn parse_item_block(block: &str, source_name: &str, icon: &str, is_atom: bool) -
     } else {
         // RSS links: <link>...</link>
         extract_tag_content(block, "link")
-    };
+    }
+    .map(|u| clean_html(&u));
 
     // Attempt to extract description/summary
     let description = if is_atom {
@@ -963,21 +1044,93 @@ fn extract_attr_from_fragment(fragment: &str, attr_name: &str) -> Option<String>
     None
 }
 
+fn decode_html_entities(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+
+    while let Some(amp_pos) = rest.find('&') {
+        result.push_str(&rest[..amp_pos]);
+        let after_amp = &rest[amp_pos..];
+
+        if let Some(semi_pos) = after_amp[1..].find(';').filter(|&p| p <= 12) {
+            let entity = &after_amp[1..1 + semi_pos];
+            if let Some(decoded) = decode_single_entity(entity) {
+                result.push_str(&decoded);
+                rest = &after_amp[1 + semi_pos + 1..];
+                continue;
+            }
+        }
+
+        result.push('&');
+        rest = &after_amp[1..];
+    }
+
+    result.push_str(rest);
+    result
+}
+
+fn decode_single_entity(entity: &str) -> Option<String> {
+    if let Some(hex) = entity
+        .strip_prefix("#x")
+        .or_else(|| entity.strip_prefix("#X"))
+    {
+        let code = u32::from_str_radix(hex, 16).ok()?;
+        if code == 0xA0 {
+            return Some(" ".to_string());
+        }
+        return char::from_u32(code).map(|c| c.to_string());
+    }
+
+    if let Some(dec) = entity.strip_prefix('#') {
+        let code = dec.parse::<u32>().ok()?;
+        if code == 160 {
+            return Some(" ".to_string());
+        }
+        return char::from_u32(code).map(|c| c.to_string());
+    }
+
+    let mapped = match entity {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "nbsp" => " ",
+        "lsquo" => "\u{2018}",
+        "rsquo" => "\u{2019}",
+        "ldquo" => "\u{201C}",
+        "rdquo" => "\u{201D}",
+        "laquo" => "\u{00AB}",
+        "raquo" => "\u{00BB}",
+        "ndash" => "\u{2013}",
+        "mdash" => "\u{2014}",
+        "hellip" => "\u{2026}",
+        "euro" => "\u{20AC}",
+        "eacute" => "é",
+        "egrave" => "è",
+        "ecirc" => "ê",
+        "agrave" => "à",
+        "acirc" => "â",
+        "ccedil" => "ç",
+        "ugrave" => "ù",
+        "ucirc" => "û",
+        "ocirc" => "ô",
+        "icirc" => "î",
+        "iuml" => "ï",
+        "Eacute" => "É",
+        "Egrave" => "È",
+        "Agrave" => "À",
+        "Ccedil" => "Ç",
+        _ => return None,
+    };
+
+    Some(mapped.to_string())
+}
+
 fn clean_html(text: &str) -> String {
     // Remove CDATA wrappers
     let text = text.replace("<![CDATA[", "").replace("]]>", "");
-
-    // Decode entities
-    let text = text
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#039;", "'")
-        .replace("&nbsp;", " ");
-
-    text.trim().to_string()
+    decode_html_entities(&text).trim().to_string()
 }
 
 fn strip_tags(text: &str) -> String {
@@ -1251,17 +1404,50 @@ async fn translate_news_items(
         .or_else(|| std::env::var("LLM_API_KEY").ok())
         .filter(|k| !k.trim().is_empty());
 
+    let base_url = std::env::var("NEWS_LLM_URL")
+        .or_else(|_| std::env::var("LLM_BASE_URL"))
+        .or_else(|_| std::env::var("LITELLM_URL"))
+        .unwrap_or_else(|_| "http://litellm.litellm.svc.cluster.local:4000".to_string());
+
+    let model = std::env::var("NEWS_LLM_MODEL")
+        .or_else(|_| std::env::var("LLM_MODEL"))
+        .unwrap_or_else(|_| "gpt-oss-120b".to_string());
+
+    let debug_mode = std::env::var("NEWS_LLM_DEBUG").unwrap_or_default() == "true";
+    let concurrency = std::env::var("NEWS_LLM_CONCURRENCY")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or(1); // Reduced from 3 to 1 to avoid overwhelming Ollama
+
+    translate_news_items_with_config(
+        items,
+        s3_info,
+        api_key,
+        base_url,
+        model,
+        concurrency,
+        debug_mode,
+    )
+    .await
+}
+
+async fn translate_news_items_with_config(
+    items: Vec<Value>,
+    s3_info: Option<(S3Client, String)>,
+    api_key: Option<String>,
+    base_url: String,
+    model: String,
+    concurrency: usize,
+    debug_mode: bool,
+) -> Vec<Value> {
+    let api_key = api_key.filter(|k| !k.trim().is_empty());
+
     let llm_service = if let Some(key) = api_key {
         let config = LlmConfig {
             provider: LlmProvider::Litellm,
-            base_url: std::env::var("NEWS_LLM_URL")
-                .or_else(|_| std::env::var("LLM_BASE_URL"))
-                .or_else(|_| std::env::var("LITELLM_URL"))
-                .unwrap_or_else(|_| "http://litellm.litellm.svc.cluster.local:4000".to_string()),
+            base_url,
             api_key: Some(key),
-            model: std::env::var("NEWS_LLM_MODEL")
-                .or_else(|_| std::env::var("LLM_MODEL"))
-                .unwrap_or_else(|_| "gpt-oss-120b".to_string()),
+            model,
             temperature: 0.3,
             max_tokens: 2000,
             ..Default::default()
@@ -1278,12 +1464,6 @@ async fn translate_news_items(
         None
     };
 
-    let debug_mode = std::env::var("NEWS_LLM_DEBUG").unwrap_or_default() == "true";
-    let concurrency = std::env::var("NEWS_LLM_CONCURRENCY")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(1); // Reduced from 3 to 1 to avoid overwhelming Ollama
-
     tracing::info!(
         "🚀 Translation config: enabled={}, concurrency={}, debug={}",
         llm_service.is_some(),
@@ -1291,7 +1471,7 @@ async fn translate_news_items(
         debug_mode
     );
 
-    let semaphore = Arc::new(Semaphore::new(concurrency)); // Max concurrent requests
+    let semaphore = Arc::new(Semaphore::new(concurrency.max(1))); // Max concurrent requests
     let s3_info = s3_info.map(|(c, b)| (Arc::new(c), Arc::new(b)));
 
     let mut tasks = FuturesUnordered::new();
@@ -1468,5 +1648,372 @@ mod tests {
         ] {
             assert!(!is_french_source(src), "{src} should require translation");
         }
+    }
+
+    async fn spawn_mock_server(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock listener");
+        let addr = listener.local_addr().expect("mock local_addr");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve mock");
+        });
+        format!("http://{}", addr)
+    }
+
+    #[tokio::test]
+    async fn fetch_hackernews_ask_hn_fallback_and_partial_errors() {
+        use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
+        use std::time::Duration as StdDuration;
+
+        let app = Router::new()
+            .route(
+                "/topstories.json",
+                get(|| async { Json(json!([101, 102, 103, 104])) }),
+            )
+            .route(
+                "/item/{file}",
+                get(|Path(file): Path<String>| async move {
+                    let id = file.trim_end_matches(".json");
+                    match id {
+                        "101" => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "id": 101,
+                                "title": "Regular Story",
+                                "url": "https://example.com/story-101",
+                                "score": 42,
+                                "time": 1700000000
+                            })),
+                        )
+                            .into_response(),
+                        "102" => (
+                            StatusCode::OK,
+                            Json(json!({
+                                "id": 102,
+                                "title": "Ask HN: Best Rust practices?",
+                                "score": 15,
+                                "time": 1700000100
+                            })),
+                        )
+                            .into_response(),
+                        "103" => {
+                            (StatusCode::INTERNAL_SERVER_ERROR, "upstream error").into_response()
+                        }
+                        "104" => {
+                            tokio::time::sleep(StdDuration::from_millis(300)).await;
+                            (
+                                StatusCode::OK,
+                                Json(json!({
+                                    "id": 104,
+                                    "title": "Slow Story",
+                                    "url": "https://example.com/slow",
+                                    "score": 1,
+                                    "time": 1700000200
+                                })),
+                            )
+                                .into_response()
+                        }
+                        _ => (StatusCode::NOT_FOUND, "not found").into_response(),
+                    }
+                }),
+            );
+
+        use axum::response::IntoResponse;
+        let base_url = spawn_mock_server(app).await;
+        let client = Client::builder()
+            .timeout(StdDuration::from_millis(120))
+            .build()
+            .expect("build client");
+
+        let items = fetch_hackernews_with_base_url(&client, &base_url)
+            .await
+            .expect("fetch_hackernews should succeed despite partial item failures");
+
+        assert_eq!(items.len(), 2);
+
+        let regular = items
+            .iter()
+            .find(|i| i["title"] == "Regular Story")
+            .expect("regular story present");
+        assert_eq!(regular["url"], "https://example.com/story-101");
+        assert_eq!(regular["source"], "hackernews");
+
+        let ask_hn = items
+            .iter()
+            .find(|i| i["title"] == "Ask HN: Best Rust practices?")
+            .expect("Ask HN story present");
+        assert_eq!(ask_hn["url"], "https://news.ycombinator.com/item?id=102");
+    }
+
+    #[tokio::test]
+    async fn fetch_hackernews_concurrent_execution_bounded_by_10() {
+        use axum::{Json, Router, extract::Path, routing::get};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration as StdDuration;
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_concurrent = Arc::new(AtomicUsize::new(0));
+        let ids: Vec<u64> = (1..=25).collect();
+
+        let active_clone = Arc::clone(&active);
+        let max_clone = Arc::clone(&max_concurrent);
+
+        let app = Router::new()
+            .route(
+                "/topstories.json",
+                get(move || {
+                    let ids = ids.clone();
+                    async move { Json(ids) }
+                }),
+            )
+            .route(
+                "/item/{file}",
+                get(move |Path(file): Path<String>| {
+                    let active = Arc::clone(&active_clone);
+                    let max_concurrent = Arc::clone(&max_clone);
+                    async move {
+                        let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        max_concurrent.fetch_max(current, Ordering::SeqCst);
+                        tokio::time::sleep(StdDuration::from_millis(40)).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+
+                        let id = file.trim_end_matches(".json");
+                        Json(json!({
+                            "id": id.parse::<u64>().unwrap_or(0),
+                            "title": format!("Story {}", id),
+                            "url": format!("https://example.com/{}", id),
+                            "score": 10,
+                            "time": 1700000000
+                        }))
+                    }
+                }),
+            );
+
+        let base_url = spawn_mock_server(app).await;
+        let client = Client::new();
+
+        let items = fetch_hackernews_with_base_url(&client, &base_url)
+            .await
+            .expect("fetch_hackernews should succeed");
+
+        assert_eq!(items.len(), 25);
+        let observed_max = max_concurrent.load(Ordering::SeqCst);
+        assert!(
+            observed_max > 1,
+            "expected concurrent execution (>1), got {}",
+            observed_max
+        );
+        assert!(
+            observed_max <= 10,
+            "expected buffer_unordered(10) bound, got {}",
+            observed_max
+        );
+    }
+
+    #[tokio::test]
+    async fn translate_news_skips_when_api_key_missing_or_empty() {
+        use axum::{Json, Router, routing::post};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let count_clone = Arc::clone(&call_count);
+
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move || {
+                let count = Arc::clone(&count_clone);
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({
+                        "choices": [{"message": {"content": "Traduit"}}]
+                    }))
+                }
+            }),
+        );
+        let base_url = spawn_mock_server(app).await;
+
+        let items = vec![json!({
+            "title": "Breaking Tech News",
+            "description": "English description",
+            "source": "hackernews",
+            "url": "https://example.com/1"
+        })];
+
+        for key in [None, Some("".to_string()), Some("   ".to_string())] {
+            let result = translate_news_items_with_config(
+                items.clone(),
+                None,
+                key,
+                base_url.clone(),
+                "test-model".to_string(),
+                1,
+                false,
+            )
+            .await;
+
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0]["title"], "Breaking Tech News");
+            assert_eq!(result[0]["description"], "English description");
+        }
+
+        assert_eq!(call_count.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn translate_news_skips_french_sources_and_translates_non_french() {
+        use axum::{Json, Router, routing::post};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let call_count = Arc::new(AtomicUsize::new(0));
+        let count_clone = Arc::clone(&call_count);
+
+        let app = Router::new().route(
+            "/chat/completions",
+            post(move |Json(payload): Json<Value>| {
+                let count = Arc::clone(&count_clone);
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let prompt = payload["messages"][0]["content"].as_str().unwrap_or("");
+                    let translated = if prompt.contains("English Title") {
+                        "Titre Traduit"
+                    } else {
+                        "Description Traduite"
+                    };
+                    Json(json!({
+                        "choices": [{"message": {"content": translated}}]
+                    }))
+                }
+            }),
+        );
+        let base_url = spawn_mock_server(app).await;
+
+        let items = vec![
+            json!({
+                "title": "Actualité Française",
+                "description": "Déjà en français",
+                "source": "korben",
+                "url": "https://korben.info/1"
+            }),
+            json!({
+                "title": "English Title",
+                "description": "English Description",
+                "source": "hackernews",
+                "url": "https://news.ycombinator.com/1"
+            }),
+        ];
+
+        let result = translate_news_items_with_config(
+            items,
+            None,
+            Some("test-api-key".to_string()),
+            base_url,
+            "test-model".to_string(),
+            2,
+            false,
+        )
+        .await;
+
+        assert_eq!(result.len(), 2);
+        assert_eq!(call_count.load(Ordering::SeqCst), 2);
+
+        let fr_item = result.iter().find(|i| i["source"] == "korben").unwrap();
+        assert_eq!(fr_item["title"], "Actualité Française");
+        assert_eq!(fr_item["description"], "Déjà en français");
+
+        let en_item = result.iter().find(|i| i["source"] == "hackernews").unwrap();
+        assert_eq!(en_item["title"], "Titre Traduit");
+        assert_eq!(en_item["description"], "Description Traduite");
+    }
+
+    #[tokio::test]
+    async fn translate_news_preserves_original_items_on_http_error() {
+        use axum::{Router, http::StatusCode, routing::post};
+
+        let app = Router::new().route(
+            "/chat/completions",
+            post(|| async { (StatusCode::INTERNAL_SERVER_ERROR, "LiteLLM down") }),
+        );
+        let base_url = spawn_mock_server(app).await;
+
+        let items = vec![json!({
+            "title": "Original English Title",
+            "description": "Original English Desc",
+            "source": "cncf",
+            "url": "https://cncf.io/1"
+        })];
+
+        let result = translate_news_items_with_config(
+            items,
+            None,
+            Some("test-api-key".to_string()),
+            base_url,
+            "test-model".to_string(),
+            1,
+            false,
+        )
+        .await;
+
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["title"], "Original English Title");
+        assert_eq!(result[0]["description"], "Original English Desc");
+    }
+
+    #[test]
+    fn clean_html_decodes_named_decimal_and_hex_entities_in_rss_item() {
+        let block = r#"
+            <item>
+                <title>L&#x27;IA d&#xE9;crypt&#xE9;e&#xA0;: l&#8217;actu &amp; enjeux &laquo;tech&raquo;</title>
+                <link>https://example.com/news?a=1&amp;b=2</link>
+                <description>&lt;p&gt;R&eacute;sum&eacute; &#8211; 100&euro; &amp; plus&lt;/p&gt;</description>
+                <pubDate>Tue, 15 Dec 2026 10:00:00 +0000</pubDate>
+            </item>
+        "#;
+
+        let item = parse_item_block(block, "franceinfo", "🇫🇷", false).expect("valid RSS item");
+        assert_eq!(
+            item["title"],
+            "L'IA décryptée : l\u{2019}actu & enjeux \u{00AB}tech\u{00BB}"
+        );
+        assert_eq!(item["url"], "https://example.com/news?a=1&b=2");
+        assert_eq!(item["description"], "Résumé \u{2013} 100\u{20AC} & plus");
+    }
+
+    #[test]
+    fn filter_nsfw_github_items_blocks_nsfw_and_keeps_safe_repos() {
+        let items = vec![
+            json!({
+                "title": "twobirdsfly/Hentai-Park",
+                "url": "https://github.com/twobirdsfly/Hentai-Park",
+                "description": "Some NSFW content",
+                "source": "github"
+            }),
+            json!({
+                "title": "tokio-rs/tokio",
+                "url": "https://github.com/tokio-rs/tokio",
+                "description": "A runtime for writing reliable asynchronous applications",
+                "source": "github"
+            }),
+            json!({
+                "title": "essex-dev/sextant",
+                "url": "https://github.com/essex-dev/sextant",
+                "description": "Navigation tool",
+                "source": "github"
+            }),
+            json!({
+                "title": "custom/forbidden-repo",
+                "url": "https://github.com/custom/forbidden-repo",
+                "description": "Blocked by custom keyword",
+                "source": "github"
+            }),
+        ];
+
+        let filtered = filter_nsfw_github_items(items, Some("forbidden"));
+        let titles: Vec<&str> = filtered
+            .iter()
+            .filter_map(|i| i["title"].as_str())
+            .collect();
+
+        assert_eq!(titles, vec!["tokio-rs/tokio", "essex-dev/sextant"]);
     }
 }
