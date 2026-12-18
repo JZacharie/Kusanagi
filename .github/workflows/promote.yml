@@ -6,7 +6,7 @@ on:
 jobs:
   promote:
     name: 🚀 Promote Dev to Production
-    runs-on: kusanagi-runner
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write

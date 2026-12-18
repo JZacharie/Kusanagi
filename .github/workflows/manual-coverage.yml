@@ -10,7 +10,7 @@ env:
 jobs:
   coverage:
     name: Code Coverage
-    runs-on: kusanagi-runner
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
