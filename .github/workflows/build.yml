@@ -273,6 +273,9 @@ jobs:
       name: Dev
       url: https://kusanagi-dev.p.zacharie.org
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Install kubectl
         uses: azure/setup-kubectl@v5
 
@@ -285,7 +288,17 @@ jobs:
       - name: Rollout deployment
         run: |
           kubectl rollout restart deployment kusanagi-dev -n kusanagi-dev
-          kubectl rollout status deployment kusanagi-dev -n kusanagi-dev
+          kubectl rollout status deployment kusanagi-dev -n kusanagi-dev --timeout=180s
+
+      - name: Smoke test /api/news & UI rendering (e2e)
+        run: |
+          kubectl get pods -n kusanagi-dev -l app=kusanagi-dev
+          kubectl port-forward -n kusanagi-dev svc/kusanagi-dev 18080:8080 >/tmp/kusanagi-pf.log 2>&1 &
+          PF_PID=$!
+          trap "kill $PF_PID 2>/dev/null || true" EXIT
+          sleep 3
+          KUSANAGI_URL="http://127.0.0.1:18080" python3 scripts/smoke_news_e2e.py
+          node --test tests/js/news_manager_e2e_smoke.test.js
 
       - name: Notify Slack
         if: success()
