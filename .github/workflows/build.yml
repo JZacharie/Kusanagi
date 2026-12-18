@@ -27,12 +27,62 @@ env:
 
 jobs:
   # ============================================================================
+  # Scope detection: skip heavy Rust/Docker jobs on docs/workflow-only PRs
+  # ============================================================================
+  changes:
+    name: 🔍 Detect Changes
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ steps.detect.outputs.rust }}
+      deps: ${{ steps.detect.outputs.deps }}
+      docker: ${{ steps.detect.outputs.docker }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Detect modified scopes
+        id: detect
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+            echo "docker=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE="${{ github.base_ref }}"
+          git fetch origin "$BASE" --depth=1 || true
+          CHANGED=$(git diff --name-only "origin/$BASE"...HEAD 2>/dev/null || git diff --name-only HEAD~1..HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if echo "$CHANGED" | grep -qE '(^src/|^tests/|^crates/|^Cargo\.(toml|lock)$|^build\.rs$)'; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$CHANGED" | grep -qE '^Cargo\.(toml|lock)$'; then
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deps=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$CHANGED" | grep -qE '(^src/|^crates/|^Cargo\.(toml|lock)$|^Dockerfile|^static/|^templates/)'; then
+            echo "docker=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docker=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # ============================================================================
   # Phase 0: Précompilation et mise en cache des dépendances Rust
   # Précompile les modules externes (release + debug/tests) indexés sur Cargo.lock
   # afin que fast-check et build-rust ne compilent que le code de Kusanagi.
   # ============================================================================
   precompile-deps:
     name: 📦 Precompile Dependencies
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -82,8 +132,13 @@ jobs:
   # ============================================================================
   fast-check:
     name: ⚡ Quick Validation
-    needs: precompile-deps
+    needs: [changes, precompile-deps]
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
+    env:
+      RUSTFLAGS: "-C target-cpu=x86-64 -C link-arg=-fuse-ld=mold"
+      CFLAGS: "-march=x86-64"
+      CXXFLAGS: "-march=x86-64"
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -106,19 +161,21 @@ jobs:
           restore-keys: |
             kusanagi-deps-${{ runner.os }}-rust1.95-
 
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y mold clang
+
       - name: Run clippy
         run: cargo clippy -- -D warnings
-
-      - name: Quick compile check
-        run: cargo check
 
       - name: Run workspace tests
         run: cargo test --workspace
 
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+      - name: Install cargo-audit (prebuilt binary)
+        if: needs.changes.outputs.deps == 'true' || github.event_name != 'pull_request'
+        uses: taiki-e/install-action@cargo-audit
 
       - name: Run cargo-audit
+        if: needs.changes.outputs.deps == 'true' || github.event_name != 'pull_request'
         run: cargo audit
 
   # ============================================================================
@@ -145,7 +202,8 @@ jobs:
   # Optimisation : On compile le binaire hors de Docker pour profiter du cache GitHub Actions
   # ============================================================================
   build-rust:
-    needs: precompile-deps
+    needs: [changes, precompile-deps]
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -194,7 +252,8 @@ jobs:
   # Récupère le binaire compilé et le place dans une image Docker minimale
   # ============================================================================
   build-docker:
-    needs: build-rust
+    needs: [changes, build-rust]
+    if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
