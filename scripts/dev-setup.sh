@@ -43,6 +43,17 @@ else
     exit 1
 fi
 
+# Check rustup (recommend >= 1.29.4 for post-quantum TLS key exchange)
+if command -v rustup &> /dev/null; then
+    RUSTUP_VERSION=$(rustup --version 2>/dev/null | head -n 1)
+    RUSTUP_SEMVER=$(echo "$RUSTUP_VERSION" | awk '{print $2}')
+    if [ -n "$RUSTUP_SEMVER" ] && printf '%s\n%s\n' "1.29.4" "$RUSTUP_SEMVER" | sort -V -C; then
+        echo -e "${GREEN}✓ rustup installed: $RUSTUP_VERSION${NC}"
+    else
+        echo -e "${YELLOW}⚠ rustup $RUSTUP_VERSION is older than recommended 1.29.4 (run 'rustup self update')${NC}"
+    fi
+fi
+
 # Check Docker (optional)
 if command -v docker &> /dev/null; then
     DOCKER_VERSION=$(docker --version)
