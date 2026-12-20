@@ -37,10 +37,13 @@ impl AlertDomainService {
         }
     }
 
-    /// Parse alert state from string
+    /// Parse alert state from string (Alertmanager v2 uses "active", "suppressed", "unprocessed", "pending")
     pub fn parse_state(&self, state: &str) -> &'static str {
         match state {
-            "firing" => "firing",
+            "firing" | "active" => "firing",
+            "pending" => "pending",
+            "suppressed" => "suppressed",
+            "unprocessed" => "unprocessed",
             _ => "pending",
         }
     }
@@ -83,11 +86,12 @@ impl AlertDomainService {
         let mut pending = 0i32;
 
         for alert in alerts {
-            // Count firing/pending
-            if alert.state == "firing" {
-                firing += 1;
-            } else {
-                pending += 1;
+            // Count firing/pending (Alertmanager reports active alerts with state="active")
+            match alert.state.as_str() {
+                "firing" | "active" => firing += 1,
+                "pending" => pending += 1,
+                "suppressed" | "unprocessed" => {}
+                _ => pending += 1,
             }
 
             // Categorize by severity
@@ -157,5 +161,55 @@ impl AlertDomainService {
 impl Default for AlertDomainService {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_alert(name: &str, severity: &str, state: &str) -> Alert {
+        AlertDomainService::new().build_alert(
+            name.to_string(),
+            severity.to_string(),
+            state.to_string(),
+            format!("{} summary", name),
+            None,
+            Some("default".to_string()),
+            None,
+            Utc::now(),
+            format!("fp-{}", name),
+            None,
+        )
+    }
+
+    #[test]
+    fn parse_state_maps_alertmanager_states() {
+        let svc = AlertDomainService::new();
+        assert_eq!(svc.parse_state("active"), "firing");
+        assert_eq!(svc.parse_state("firing"), "firing");
+        assert_eq!(svc.parse_state("pending"), "pending");
+        assert_eq!(svc.parse_state("suppressed"), "suppressed");
+        assert_eq!(svc.parse_state("unprocessed"), "unprocessed");
+    }
+
+    #[test]
+    fn categorize_alerts_counts_active_as_firing_and_ignores_suppressed_unprocessed() {
+        let svc = AlertDomainService::new();
+        let alerts = vec![
+            make_alert("a1", "critical", "active"),
+            make_alert("a2", "warning", "firing"),
+            make_alert("a3", "warning", "pending"),
+            make_alert("a4", "info", "suppressed"),
+            make_alert("a5", "info", "unprocessed"),
+        ];
+
+        let resp = svc.categorize_alerts(alerts);
+        assert_eq!(resp.total, 5);
+        assert_eq!(resp.firing, 2);
+        assert_eq!(resp.pending, 1);
+        assert_eq!(resp.critical.len(), 1);
+        assert_eq!(resp.warning.len(), 2);
+        assert_eq!(resp.info.len(), 2);
     }
 }

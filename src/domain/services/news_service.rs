@@ -143,45 +143,83 @@ async fn fetch_fresh_news() -> Result<Value, String> {
         fetch_grandlyon(&client)
     );
 
-    // Aggregate all results
-    for mut items in [
-        hn_news,
-        korben_news,
-        github_news,
-        cncf_news,
-        stepsecurity_news,
-        lemagit_news,
-        usine_digitale_news,
-        frandroid_news,
-        journal_du_geek_news,
-        silicon_news,
-        next_ink_news,
-        zdnet_news,
-        lemonde_news,
-        franceinfo_news,
-        figaro_news,
-        liberation_news,
-        aws_news,
-        aws_new_news,
-        gcp_news,
-        azure_news,
-        onu_news,
-        k8s_news,
-        fluxcd_news,
-        rust_news,
-        inside_rust_news,
-        twir_news,
-        progres_news,
-        rue89lyon_news,
-        influx_news,
-        lyoncapitale_news,
-        grandlyon_news,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        all_news.append(&mut items);
+    // Aggregate all results with per-source health tracking (#231)
+    let named_results: Vec<(&str, Result<Vec<Value>, String>)> = vec![
+        ("hackernews", hn_news),
+        ("korben", korben_news),
+        ("github", github_news),
+        ("cncf", cncf_news),
+        ("stepsecurity", stepsecurity_news),
+        ("lemagit", lemagit_news),
+        ("usine-digitale", usine_digitale_news),
+        ("frandroid", frandroid_news),
+        ("journaldugeek", journal_du_geek_news),
+        ("silicon", silicon_news),
+        ("next-ink", next_ink_news),
+        ("zdnet", zdnet_news),
+        ("lemonde", lemonde_news),
+        ("franceinfo", franceinfo_news),
+        ("figaro", figaro_news),
+        ("liberation", liberation_news),
+        ("aws", aws_news),
+        ("aws-new", aws_new_news),
+        ("gcp", gcp_news),
+        ("azure", azure_news),
+        ("onu", onu_news),
+        ("kubernetes", k8s_news),
+        ("fluxcd", fluxcd_news),
+        ("rust", rust_news),
+        ("inside-rust", inside_rust_news),
+        ("twir", twir_news),
+        ("leprogres", progres_news),
+        ("rue89lyon", rue89lyon_news),
+        ("linflux", influx_news),
+        ("lyoncapitale", lyoncapitale_news),
+        ("grandlyon", grandlyon_news),
+    ];
+
+    let fetch_ts = Utc::now().to_rfc3339();
+    let mut source_health = serde_json::Map::new();
+    for (source_name, res) in named_results {
+        match res {
+            Ok(mut items) => {
+                let count = items.len();
+                if count == 0 {
+                    tracing::warn!(
+                        "⚠️  News source '{}' returned 0 items during refresh",
+                        source_name
+                    );
+                }
+                source_health.insert(
+                    source_name.to_string(),
+                    json!({
+                        "items_count": count,
+                        "last_success_at": fetch_ts,
+                        "last_error": Value::Null,
+                    }),
+                );
+                all_news.append(&mut items);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "⚠️  News source '{}' failed during refresh: {}",
+                    source_name,
+                    err
+                );
+                source_health.insert(
+                    source_name.to_string(),
+                    json!({
+                        "items_count": 0,
+                        "last_success_at": Value::Null,
+                        "last_error": err,
+                    }),
+                );
+            }
+        }
     }
+
+    // Deduplicate items across sources/refreshes (#230)
+    all_news = deduplicate_news_items(all_news);
 
     // Filter news older than CACHE_DAYS (7 days)
     let now = Utc::now();
@@ -253,7 +291,8 @@ async fn fetch_fresh_news() -> Result<Value, String> {
         json!({
             "items": all_news,
             "cached_at": Utc::now().to_rfc3339(),
-            "sources": sources
+            "sources": sources,
+            "source_health": Value::Object(source_health)
         })
     };
 
@@ -371,6 +410,19 @@ async fn get_aggregated_news() -> Result<Value, String> {
         }
     }
 
+    // Deduplicate items across daily S3 caches (#230)
+    let before_dedup = all_items.len();
+    all_items = deduplicate_news_items(all_items);
+    let dedup_removed = before_dedup.saturating_sub(all_items.len());
+    if dedup_removed > 0 {
+        tracing::info!(
+            "🧹 Deduplicated {} duplicate news items ({} -> {})",
+            dedup_removed,
+            before_dedup,
+            all_items.len()
+        );
+    }
+
     // Sort by date descending
     all_items.sort_by(|a, b| {
         let date_a = a["published_at"].as_str().unwrap_or("");
@@ -385,10 +437,13 @@ async fn get_aggregated_news() -> Result<Value, String> {
     sources.sort();
     sources.dedup();
 
+    let source_health = build_source_health(&all_items, &Utc::now().to_rfc3339());
+
     Ok(json!({
         "items": all_items,
         "cached_at": Utc::now().to_rfc3339(),
-        "sources": sources
+        "sources": sources,
+        "source_health": source_health
     }))
 }
 
@@ -670,13 +725,25 @@ async fn fetch_liberation(client: &Client) -> Result<Vec<Value>, String> {
 }
 
 async fn fetch_onu(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://news.un.org/fr/rss-feeds", "onu", "🇺🇳").await
+    fetch_rss_feed(
+        client,
+        "https://news.un.org/feed/subscribe/fr/news/all/rss.xml",
+        "onu",
+        "🇺🇳",
+    )
+    .await
 }
 
 // --- IT & Technology ---
 
 async fn fetch_lemagit(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.lemagit.fr/rss", "lemagit", "💻").await
+    fetch_rss_feed(
+        client,
+        "https://www.lemagit.fr/rss/ContentSyndication.xml",
+        "lemagit",
+        "💻",
+    )
+    .await
 }
 
 async fn fetch_usine_digitale(client: &Client) -> Result<Vec<Value>, String> {
@@ -712,7 +779,7 @@ async fn fetch_next_ink(client: &Client) -> Result<Vec<Value>, String> {
 }
 
 async fn fetch_zdnet(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.zdnet.com/rssfeeds/", "zdnet", "📡").await
+    fetch_rss_feed(client, "https://www.zdnet.com/rss/news/", "zdnet", "📡").await
 }
 
 // --- Lyon Local News ---
@@ -783,7 +850,7 @@ async fn fetch_gcp(client: &Client) -> Result<Vec<Value>, String> {
 async fn fetch_azure(client: &Client) -> Result<Vec<Value>, String> {
     fetch_rss_feed(
         client,
-        "https://azurecomcdn.azureedge.net/en-us/blog/feed/",
+        "https://azure.microsoft.com/en-us/blog/feed/",
         "azure",
         "☁️",
     )
@@ -1609,6 +1676,179 @@ fn get_fallback_news() -> Vec<Value> {
     ]
 }
 
+const KNOWN_SOURCES: &[&str] = &[
+    "hackernews",
+    "korben",
+    "github",
+    "cncf",
+    "stepsecurity",
+    "lemagit",
+    "usine-digitale",
+    "frandroid",
+    "journaldugeek",
+    "silicon",
+    "next-ink",
+    "zdnet",
+    "lemonde",
+    "franceinfo",
+    "figaro",
+    "liberation",
+    "aws",
+    "aws-new",
+    "gcp",
+    "azure",
+    "onu",
+    "kubernetes",
+    "fluxcd",
+    "rust",
+    "inside-rust",
+    "twir",
+    "leprogres",
+    "rue89lyon",
+    "linflux",
+    "lyoncapitale",
+    "grandlyon",
+];
+
+fn normalize_url_for_dedup(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let without_fragment = trimmed.split('#').next().unwrap_or(trimmed);
+    let (base, query_opt) = match without_fragment.split_once('?') {
+        Some((b, q)) => (b, Some(q)),
+        None => (without_fragment, None),
+    };
+    let normalized_base = base.trim_end_matches('/').to_lowercase();
+    let Some(query) = query_opt else {
+        return normalized_base;
+    };
+    let mut kept: Vec<String> = query
+        .split('&')
+        .filter(|pair| {
+            let key = pair.split('=').next().unwrap_or("").to_lowercase();
+            !key.is_empty()
+                && !key.starts_with("utm_")
+                && !matches!(key.as_str(), "ref" | "fbclid" | "gclid")
+        })
+        .map(|p| p.to_lowercase())
+        .collect();
+    if kept.is_empty() {
+        normalized_base
+    } else {
+        kept.sort();
+        format!("{}?{}", normalized_base, kept.join("&"))
+    }
+}
+
+fn normalize_dedup_key(item: &Value) -> Option<String> {
+    if let Some(url) = item["url"].as_str() {
+        let norm_url = normalize_url_for_dedup(url);
+        if !norm_url.is_empty() {
+            return Some(format!("url:{}", norm_url));
+        }
+    }
+    let title = item["title"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title.is_empty() {
+        return None;
+    }
+    let source = item["source"].as_str().unwrap_or("").trim().to_lowercase();
+    Some(format!("title:{}|{}", source, title))
+}
+
+fn is_better_news_item(candidate: &Value, existing: &Value) -> bool {
+    let cand_desc_len = candidate["description"].as_str().unwrap_or("").trim().len();
+    let exist_desc_len = existing["description"].as_str().unwrap_or("").trim().len();
+    let cand_has_desc = cand_desc_len > 0;
+    let exist_has_desc = exist_desc_len > 0;
+
+    if cand_has_desc != exist_has_desc {
+        return cand_has_desc;
+    }
+    let cand_date = candidate["published_at"].as_str().unwrap_or("");
+    let exist_date = existing["published_at"].as_str().unwrap_or("");
+    if cand_date != exist_date {
+        return cand_date > exist_date;
+    }
+    cand_desc_len > exist_desc_len
+}
+
+pub fn deduplicate_news_items(items: Vec<Value>) -> Vec<Value> {
+    let mut index_by_key: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut result: Vec<Value> = Vec::with_capacity(items.len());
+
+    for item in items {
+        let Some(key) = normalize_dedup_key(&item) else {
+            result.push(item);
+            continue;
+        };
+        if let Some(&idx) = index_by_key.get(&key) {
+            if is_better_news_item(&item, &result[idx]) {
+                result[idx] = item;
+            }
+        } else {
+            index_by_key.insert(key, result.len());
+            result.push(item);
+        }
+    }
+    result
+}
+
+pub fn build_source_health(items: &[Value], checked_at: &str) -> Value {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut last_dates: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+
+    for item in items {
+        if let Some(src) = item["source"].as_str() {
+            *counts.entry(src.to_string()).or_insert(0) += 1;
+            if let Some(pub_at) = item["published_at"].as_str() {
+                let entry = last_dates.entry(src.to_string()).or_default();
+                if pub_at > entry.as_str() {
+                    *entry = pub_at.to_string();
+                }
+            }
+        }
+    }
+
+    let mut health = serde_json::Map::new();
+    let mut empty_sources = Vec::new();
+    for &src in KNOWN_SOURCES {
+        let count = counts.get(src).copied().unwrap_or(0);
+        if count == 0 {
+            empty_sources.push(src);
+            tracing::warn!(
+                "⚠️  News source '{}' has 0 items in aggregated cache ({})",
+                src,
+                checked_at
+            );
+        }
+        health.insert(
+            src.to_string(),
+            json!({
+                "items_count": count,
+                "last_success_at": last_dates.get(src).cloned(),
+                "last_error": Value::Null,
+            }),
+        );
+    }
+
+    json!({
+        "sources": Value::Object(health),
+        "empty_sources": empty_sources,
+        "checked_at": checked_at,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2015,5 +2255,95 @@ mod tests {
             .collect();
 
         assert_eq!(titles, vec!["tokio-rs/tokio", "essex-dev/sextant"]);
+    }
+
+    #[test]
+    fn deduplicate_news_items_merges_multi_day_github_and_rss_duplicates() {
+        let items = vec![
+            json!({
+                "title": "tokio-rs/tokio",
+                "url": "https://github.com/tokio-rs/tokio/?utm_source=trending",
+                "description": "",
+                "source": "github",
+                "published_at": "2026-12-19T08:00:00Z"
+            }),
+            json!({
+                "title": "tokio-rs/tokio",
+                "url": "https://github.com/tokio-rs/tokio",
+                "description": "Async runtime for Rust",
+                "source": "github",
+                "published_at": "2026-12-20T08:00:00Z"
+            }),
+            json!({
+                "title": "Article Korben #1",
+                "url": "https://korben.info/article-1/#comments",
+                "description": "Ancienne version plus courte",
+                "source": "korben",
+                "published_at": "2026-12-19T12:00:00Z"
+            }),
+            json!({
+                "title": "Article Korben #1",
+                "url": "https://korben.info/article-1",
+                "description": "Version récente complète",
+                "source": "korben",
+                "published_at": "2026-12-20T12:00:00Z"
+            }),
+            json!({
+                "title": "  Breaking   News ",
+                "url": "",
+                "description": "No URL fallback",
+                "source": "hackernews",
+                "published_at": "2026-12-20T09:00:00Z"
+            }),
+            json!({
+                "title": "breaking news",
+                "url": "",
+                "description": "Duplicate without URL",
+                "source": "hackernews",
+                "published_at": "2026-12-20T10:00:00Z"
+            }),
+        ];
+
+        let deduped = deduplicate_news_items(items);
+        assert_eq!(deduped.len(), 3);
+
+        let gh = deduped.iter().find(|i| i["source"] == "github").unwrap();
+        assert_eq!(gh["description"], "Async runtime for Rust");
+        assert_eq!(gh["published_at"], "2026-12-20T08:00:00Z");
+
+        let korben = deduped.iter().find(|i| i["source"] == "korben").unwrap();
+        assert_eq!(korben["published_at"], "2026-12-20T12:00:00Z");
+
+        let hn = deduped.iter().find(|i| i["source"] == "hackernews").unwrap();
+        assert_eq!(hn["published_at"], "2026-12-20T10:00:00Z");
+    }
+
+    #[test]
+    fn build_source_health_flags_empty_sources() {
+        let items = vec![
+            json!({
+                "title": "Item 1",
+                "url": "https://korben.info/1",
+                "source": "korben",
+                "published_at": "2026-12-20T10:00:00Z"
+            }),
+            json!({
+                "title": "Item 2",
+                "url": "https://korben.info/2",
+                "source": "korben",
+                "published_at": "2026-12-20T12:00:00Z"
+            }),
+        ];
+
+        let health = build_source_health(&items, "2026-12-20T13:00:00Z");
+        assert_eq!(health["sources"]["korben"]["items_count"], 2);
+        assert_eq!(
+            health["sources"]["korben"]["last_success_at"],
+            "2026-12-20T12:00:00Z"
+        );
+        assert_eq!(health["sources"]["lemagit"]["items_count"], 0);
+        let empty = health["empty_sources"].as_array().unwrap();
+        assert!(empty.iter().any(|v| v == "lemagit"));
+        assert!(!empty.iter().any(|v| v == "korben"));
     }
 }
