@@ -333,7 +333,7 @@ jobs:
       url: https://kusanagi-dev.p.zacharie.org
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install kubectl
         uses: azure/setup-kubectl@v5
@@ -351,11 +351,21 @@ jobs:
 
       - name: Smoke test /api/news & UI rendering (e2e)
         run: |
-          kubectl get pods -n kusanagi-dev -l app=kusanagi-dev
-          kubectl port-forward -n kusanagi-dev svc/kusanagi-dev 18080:8080 >/tmp/kusanagi-pf.log 2>&1 &
+          kubectl get pods -n kusanagi-dev -l app.kubernetes.io/instance=kusanagi-dev
+          kubectl port-forward -n kusanagi-dev svc/kusanagi-dev 18080:80 >/tmp/kusanagi-pf.log 2>&1 &
           PF_PID=$!
           trap "kill $PF_PID 2>/dev/null || true" EXIT
-          sleep 3
+          for i in $(seq 1 15); do
+            if curl -sf http://127.0.0.1:18080/health >/dev/null; then
+              break
+            fi
+            if ! kill -0 $PF_PID 2>/dev/null; then
+              echo "port-forward exited early:"
+              cat /tmp/kusanagi-pf.log
+              exit 1
+            fi
+            sleep 1
+          done
           KUSANAGI_URL="http://127.0.0.1:18080" python3 scripts/smoke_news_e2e.py
           node --test tests/js/news_manager_e2e_smoke.test.js
 
