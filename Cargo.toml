@@ -50,7 +50,7 @@ utoipa-swagger-ui = { version = "10.0.2", features = ["axum"] }
 tower_governor = "0.8"
 
 # Sprint 6: Monitoring & Tracing
-metrics = "0.24"
+metrics = "0.25"
 metrics-exporter-prometheus = "0.18"
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"] }
