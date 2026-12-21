@@ -90,7 +90,8 @@ impl<T: Clone + Send + Sync + 'static> AdvancedCache<T> {
     }
 
     async fn cleanup_loop(&self) {
-        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        let period = Duration::from_secs(60);
+        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         loop {
             interval.tick().await;
             let removed = self.cleanup_expired().await;

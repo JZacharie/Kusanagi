@@ -1941,7 +1941,7 @@ mod tests {
                             (StatusCode::INTERNAL_SERVER_ERROR, "upstream error").into_response()
                         }
                         "104" => {
-                            tokio::time::sleep(StdDuration::from_millis(300)).await;
+                            tokio::time::sleep(StdDuration::from_millis(1200)).await;
                             (
                                 StatusCode::OK,
                                 Json(json!({
@@ -1962,7 +1962,7 @@ mod tests {
         use axum::response::IntoResponse;
         let base_url = spawn_mock_server(app).await;
         let client = Client::builder()
-            .timeout(StdDuration::from_millis(120))
+            .timeout(StdDuration::from_millis(400))
             .build()
             .expect("build client");
 
