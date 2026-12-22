@@ -51,7 +51,7 @@ tower_governor = "0.8"
 
 # Sprint 6: Monitoring & Tracing
 metrics = "0.25"
-metrics-exporter-prometheus = "0.18"
+metrics-exporter-prometheus = "0.19"
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-client", "trace"] }
