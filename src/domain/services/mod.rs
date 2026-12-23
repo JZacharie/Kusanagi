@@ -1,3 +1,4 @@
+pub mod agentic_sre_service;
 pub mod alert_service;
 pub mod argocd_service;
 pub mod audit_service;
