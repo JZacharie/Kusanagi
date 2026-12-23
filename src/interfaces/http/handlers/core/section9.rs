@@ -216,3 +216,79 @@ pub async fn compare_snapshots_handler(
         Err(err) => (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))),
     }
 }
+
+/// Sync a Kubernetes topology snapshot into Memgraph (`POST /api/section9/topology/sync`, #242)
+pub async fn sync_topology_graph_handler(
+    Json(snapshot): Json<crate::domain::services::topology_graph_service::TopologySnapshot>,
+) -> impl IntoResponse {
+    let report =
+        crate::domain::services::topology_graph_service::sync_snapshot_to_memgraph(&snapshot, None)
+            .await;
+    let status = if report.status == "synced" {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    (status, Json(json!(report)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EvaluateSreDriftRequest {
+    pub metrics: crate::domain::services::agentic_sre_service::ResourceDriftMetrics,
+    #[serde(default)]
+    pub auto_actions_last_hour: u32,
+    #[serde(default = "default_max_auto_actions")]
+    pub max_auto_actions_per_hour: u32,
+    #[serde(default = "default_drift_threshold_pct")]
+    pub drift_threshold_pct: f64,
+    #[serde(default)]
+    pub emit_feedback: bool,
+}
+
+fn default_max_auto_actions() -> u32 {
+    3
+}
+
+fn default_drift_threshold_pct() -> f64 {
+    20.0
+}
+
+/// Evaluate Agentic SRE Run H24 remediation & FinOps drift (`POST /api/section9/sre/evaluate`, #243)
+pub async fn evaluate_agentic_sre_handler(
+    Json(req): Json<EvaluateSreDriftRequest>,
+) -> impl IntoResponse {
+    let decision = crate::domain::services::agentic_sre_service::decide_bounded_remediation(
+        &req.metrics,
+        req.auto_actions_last_hour,
+        req.max_auto_actions_per_hour,
+    );
+    let drift_event = crate::domain::services::agentic_sre_service::detect_finops_resource_drift(
+        &req.metrics,
+        req.drift_threshold_pct,
+    );
+
+    if req.emit_feedback {
+        if let Some(ref ev) = drift_event {
+            let amaraki_url = std::env::var("AMARAKI_URL").unwrap_or_else(|_| {
+                crate::domain::services::section9_service::DEFAULT_AMARAKI_URL.to_string()
+            });
+            let api_key = std::env::var("AMARAKI_API_KEY")
+                .ok()
+                .filter(|s| !s.trim().is_empty());
+            crate::domain::services::agentic_sre_service::emit_factory_feedback(
+                &amaraki_url,
+                api_key.as_deref(),
+                ev,
+            )
+            .await;
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "decision": decision,
+            "finops_drift": drift_event,
+        })),
+    )
+}

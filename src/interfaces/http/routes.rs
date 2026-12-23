@@ -259,6 +259,14 @@ pub fn configure_routes(state: AppState) -> Router {
             "/api/k8s/gpu/recommendation/trigger",
             post(trigger_gpu_recommendation_handler),
         )
+        .route(
+            "/api/section9/topology/sync",
+            post(sync_topology_graph_handler),
+        )
+        .route(
+            "/api/section9/sre/evaluate",
+            post(evaluate_agentic_sre_handler),
+        )
         // Apply rate limiting specifically to these routes
         .layer(GovernorLayer::new(governor_conf.clone()))
         // Convert 429 errors to JSON
