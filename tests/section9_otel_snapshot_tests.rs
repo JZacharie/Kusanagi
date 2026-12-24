@@ -160,3 +160,134 @@ async fn snapshots_can_be_created_listed_and_compared() {
     assert_eq!(cmp_json["post_snapshot_id"], post_id);
     assert!(cmp_json["gate_passed"].is_boolean());
 }
+
+#[tokio::test]
+async fn t_p4_02_03_04_bounded_sre_slack_gate_and_otlp_post_mortem_endpoint() {
+    use axum::routing::post;
+    use chrono::{Duration, Utc};
+    use kusanagi::application::use_cases::bounded_remediation_use_case::{
+        BoundedRemediationUseCase, RemediationActionKind, RemediationExecutionDecision,
+        RemediationPolicy,
+    };
+    use kusanagi::interfaces::http::handlers::core::section9::generate_post_mortem_handler;
+
+    // T-P4-02: Bounded autonomous CrashLoopBackOff restarts (3/h ceiling -> circuit breaker)
+    let uc = BoundedRemediationUseCase::new(RemediationPolicy::default());
+    let restart_pod = RemediationActionKind::RestartCrashLoopPod {
+        namespace: "sandbox".to_string(),
+        deployment: "worker-api".to_string(),
+        pod: "worker-api-abc12".to_string(),
+    };
+    for idx in 1..=3 {
+        let dec = uc
+            .evaluate_and_request(restart_pod.clone(), "CrashLoopBackOff", None)
+            .await;
+        assert_eq!(
+            dec,
+            RemediationExecutionDecision::ExecutedAutonomously {
+                target: "sandbox/worker-api".to_string(),
+                actions_in_window: idx,
+                ceiling: 3,
+            }
+        );
+    }
+    let tripped = uc
+        .evaluate_and_request(restart_pod, "CrashLoopBackOff persists", None)
+        .await;
+    assert!(matches!(
+        tripped,
+        RemediationExecutionDecision::CircuitBreakerEscalated { .. }
+    ));
+
+    // T-P4-03: Critical NetworkPolicy / ArgoCD rollback blocked until Slack human approval
+    let rollback = RemediationActionKind::ArgoCdRollback {
+        application: "kusanagi".to_string(),
+        target_revision: "v0.2.9".to_string(),
+    };
+    let blocked = uc
+        .evaluate_and_request(rollback.clone(), "Prod SLO regression", None)
+        .await;
+    let approval_id = match blocked {
+        RemediationExecutionDecision::BlockedAwaitingSlackApproval { approval_id, .. } => {
+            approval_id
+        }
+        other => panic!("Expected Slack approval block, got {:?}", other),
+    };
+    uc.record_slack_decision(&approval_id, true, "joseph@section9")
+        .await
+        .expect("approval exists");
+    let approved = uc
+        .evaluate_and_request(rollback, "Approved via Slack", Some(&approval_id))
+        .await;
+    assert!(matches!(
+        approved,
+        RemediationExecutionDecision::ExecutedAfterSlackApproval { .. }
+    ));
+
+    // T-P4-04: HTTP POST /api/section9/sre/post-mortem correlates OTLP timeline + proposes SIT test
+    let state = shared_app_state().await;
+    let app = Router::new()
+        .route(
+            "/api/section9/sre/post-mortem",
+            post(generate_post_mortem_handler),
+        )
+        .layer(middleware::from_fn(trace_context_middleware))
+        .with_state(state);
+
+    let t1 = (Utc::now() - Duration::minutes(4)).to_rfc3339();
+    let t2 = (Utc::now() - Duration::minutes(1)).to_rfc3339();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/section9/sre/post-mortem")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "publish_to_mnemosyne": false,
+                "incident": {
+                    "incident_id": "inc-s9-247",
+                    "title": "CrashLoopBackOff on sandbox worker",
+                    "service_name": "worker-api",
+                    "namespace": "sandbox",
+                    "severity": "P2",
+                    "root_cause": "Memory limit exhausted during batch sync",
+                    "remediation_taken": "3 bounded restarts + circuit-breaker escalation",
+                    "otlp_events": [
+                        {
+                            "timestamp": t2,
+                            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                            "span_name": "sre.escalate",
+                            "service": "kusanagi",
+                            "status": "OK",
+                            "summary": "Escalated after 3/3 restarts"
+                        },
+                        {
+                            "timestamp": t1,
+                            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+                            "span_name": "worker.sync",
+                            "service": "worker-api",
+                            "status": "ERROR",
+                            "summary": "OOMKilled"
+                        }
+                    ]
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+
+    let resp = app.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["post_mortem"]["incident_id"], "inc-s9-247");
+    assert_eq!(
+        body["post_mortem"]["timeline"][0]["span_name"],
+        "worker.sync"
+    );
+    assert!(body["post_mortem"]["proposed_sit_test"]
+        .as_str()
+        .unwrap()
+        .contains("T-SIT-INC-S9-247"));
+}

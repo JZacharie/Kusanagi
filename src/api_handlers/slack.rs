@@ -1,15 +1,148 @@
-//! Slack notification handler
+//! Slack notification & interactive SRE approval gate handler (Kusanagi#247 / T-P4-03)
 
-use axum::{extract::State, response::IntoResponse, Json};
+use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use serde::Deserialize;
 use tracing::{debug, error, info};
 
+use kusanagi::application::use_cases::bounded_remediation_use_case::{
+    RemediationActionKind, RemediationRiskTier,
+};
 use kusanagi::state::AppState;
 
 #[derive(Debug, Deserialize)]
 pub struct SlackNotification {
     pub message: String,
     pub channel: Option<String>,
+}
+
+/// Interactive Slack human approval request for critical SRE actions (`T-P4-03`).
+#[derive(Debug, Deserialize)]
+pub struct SlackCriticalGateRequest {
+    pub approval_id: String,
+    pub action: RemediationActionKind,
+    pub reason: String,
+    pub channel: Option<String>,
+}
+
+/// Builds a Slack Block Kit interactive approval payload for critical SRE actions
+/// (ArgoCD rollback, NetworkPolicy change, DB StatefulSet restart, GPU node eviction).
+pub fn build_sre_approval_blocks(req: &SlackCriticalGateRequest) -> serde_json::Value {
+    let target = req.action.target_key();
+    let tier = match req.action.risk_tier() {
+        RemediationRiskTier::CriticalHumanGate => "CRITICAL (Slack Human Gate Required)",
+        RemediationRiskTier::AutonomousBounded => "AUTONOMOUS (Bounded)",
+    };
+
+    serde_json::json!({
+        "channel": req.channel.clone().unwrap_or_else(|| "#section9-sre-gates".to_string()),
+        "text": format!("SRE Approval Required [{}]: {} — {}", req.approval_id, target, req.reason),
+        "blocks": [
+            {
+                "type": "header",
+                "text": {
+                    "type": "plain_text",
+                    "text": format!("Section 9 SRE Gate: {}", target)
+                }
+            },
+            {
+                "type": "section",
+                "text": {
+                    "type": "mrkdwn",
+                    "text": format!("*Approval ID:* `{}`\n*Risk Tier:* {}\n*Reason:* {}", req.approval_id, tier, req.reason)
+                }
+            },
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "style": "primary",
+                        "text": { "type": "plain_text", "text": "Approve Action" },
+                        "action_id": "sre_gate_approve",
+                        "value": req.approval_id
+                    },
+                    {
+                        "type": "button",
+                        "style": "danger",
+                        "text": { "type": "plain_text", "text": "Reject Action" },
+                        "action_id": "sre_gate_reject",
+                        "value": req.approval_id
+                    }
+                ]
+            }
+        ]
+    })
+}
+
+/// Dispatches a critical SRE approval gate prompt to Slack (`T-P4-03`).
+pub async fn send_sre_approval_gate(
+    State(state): State<AppState>,
+    Json(req): Json<SlackCriticalGateRequest>,
+) -> impl IntoResponse {
+    if req.action.risk_tier() != RemediationRiskTier::CriticalHumanGate {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "success": false,
+                "error": "Slack human gate is only required for critical SRE actions"
+            })),
+        );
+    }
+
+    let payload = build_sre_approval_blocks(&req);
+    let webhook_url = match std::env::var("SLACK_WEBHOOK_URL") {
+        Ok(url) if !url.trim().is_empty() => url,
+        _ => {
+            return (
+                StatusCode::ACCEPTED,
+                Json(serde_json::json!({
+                    "success": false,
+                    "blocked": true,
+                    "approval_id": req.approval_id,
+                    "error": "SLACK_WEBHOOK_URL not configured; action remains blocked pending approval",
+                    "slack_payload": payload
+                })),
+            );
+        }
+    };
+
+    match state
+        .http_client
+        .post(&webhook_url)
+        .json(&payload)
+        .send()
+        .await
+    {
+        Ok(response) if response.status().is_success() => {
+            info!(approval_id = %req.approval_id, "Sent SRE critical gate request to Slack");
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "success": true,
+                    "blocked": true,
+                    "approval_id": req.approval_id
+                })),
+            )
+        }
+        Ok(response) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({
+                "success": false,
+                "blocked": true,
+                "approval_id": req.approval_id,
+                "error": format!("Slack returned status: {}", response.status())
+            })),
+        ),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({
+                "success": false,
+                "blocked": true,
+                "approval_id": req.approval_id,
+                "error": format!("Failed to send Slack gate: {}", e)
+            })),
+        ),
+    }
 }
 
 /// Send Slack notification
