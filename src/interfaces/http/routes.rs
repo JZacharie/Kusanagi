@@ -264,8 +264,18 @@ pub fn configure_routes(state: AppState) -> Router {
             post(sync_topology_graph_handler),
         )
         .route(
+            "/api/section9/topology/sync-mnemosyne",
+            post(
+                crate::interfaces::http::handlers::core::section9::sync_topology_mnemosyne_handler,
+            ),
+        )
+        .route(
             "/api/section9/sre/evaluate",
             post(evaluate_agentic_sre_handler),
+        )
+        .route(
+            "/api/section9/sre/post-mortem",
+            post(crate::interfaces::http::handlers::core::section9::generate_post_mortem_handler),
         )
         // Apply rate limiting specifically to these routes
         .layer(GovernorLayer::new(governor_conf.clone()))

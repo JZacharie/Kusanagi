@@ -292,3 +292,71 @@ pub async fn evaluate_agentic_sre_handler(
         })),
     )
 }
+
+#[derive(Debug, Deserialize)]
+pub struct SyncMnemosyneTopologyRequest {
+    pub snapshot: crate::domain::services::topology_graph_service::TopologySnapshot,
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Sync a Kubernetes topology snapshot to Mnemosyne Knowledge Graph (`POST /api/section9/topology/sync-mnemosyne`, #247 / T-P4-01)
+pub async fn sync_topology_mnemosyne_handler(
+    State(state): State<AppState>,
+    Json(req): Json<SyncMnemosyneTopologyRequest>,
+) -> impl IntoResponse {
+    let uc = crate::application::use_cases::SyncTopologyToMnemosyneUseCase::new(
+        crate::application::use_cases::sync_topology_use_case::TopologySyncConfig::default(),
+        (*state.http_client).clone(),
+    );
+    let report = uc.sync_snapshot(&req.snapshot, req.force).await;
+    let status = if report.status == "synced" || report.status == "unchanged" {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_GATEWAY
+    };
+    (status, Json(json!(report)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GeneratePostMortemRequest {
+    pub incident: crate::application::use_cases::bounded_remediation_use_case::IncidentClosureInput,
+    #[serde(default)]
+    pub publish_to_mnemosyne: bool,
+}
+
+/// Generate an OTLP-correlated SRE Post-Mortem draft (`POST /api/section9/sre/post-mortem`, #247 / T-P4-04)
+pub async fn generate_post_mortem_handler(
+    State(state): State<AppState>,
+    Json(req): Json<GeneratePostMortemRequest>,
+) -> impl IntoResponse {
+    let draft =
+        crate::application::use_cases::bounded_remediation_use_case::generate_post_mortem_draft(
+            &req.incident,
+        );
+
+    let published = if req.publish_to_mnemosyne {
+        let mnemosyne_url =
+            std::env::var("MNEMOSYNE_URL").unwrap_or_else(|_| DEFAULT_MNEMOSYNE_URL.to_string());
+        let api_key = std::env::var("MNEMOSYNE_API_KEY")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        crate::application::use_cases::BoundedRemediationUseCase::publish_post_mortem_to_mnemosyne(
+            &state.http_client,
+            &mnemosyne_url,
+            api_key.as_deref(),
+            &draft,
+        )
+        .await
+    } else {
+        false
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "published_to_mnemosyne": published,
+            "post_mortem": draft,
+        })),
+    )
+}
