@@ -95,7 +95,7 @@ jobs:
 
       - name: Cache precompiled dependencies
         id: deps-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin
@@ -149,7 +149,7 @@ jobs:
           toolchain: 1.95
 
       - name: Restore precompiled dependencies
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/bin
@@ -215,7 +215,7 @@ jobs:
           toolchain: 1.95
 
       - name: Restore precompiled dependencies
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/bin
