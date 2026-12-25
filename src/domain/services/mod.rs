@@ -9,6 +9,7 @@ pub mod fusion_service;
 pub mod github_service;
 pub mod homeassistant_service;
 pub mod irc_service;
+pub mod k8s_utils;
 pub mod kubernetes_service;
 pub mod llm_service;
 pub mod mcp_service;

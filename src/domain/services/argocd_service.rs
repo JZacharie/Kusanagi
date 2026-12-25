@@ -86,10 +86,9 @@ async fn query_prometheus_metrics(
     client: &reqwest::Client,
     query: &str,
 ) -> Result<std::collections::HashMap<String, f64>, String> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
-    let url = format!("{}/api/v1/query", prometheus_url);
+    let url = crate::infrastructure::prometheus::query_url(
+        &crate::infrastructure::prometheus::prometheus_url(),
+    );
 
     let response = client
         .get(&url)

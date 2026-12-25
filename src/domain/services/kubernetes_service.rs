@@ -816,9 +816,7 @@ pub async fn get_storage_analysis(client: &reqwest::Client) -> Result<Value, Str
 async fn fetch_storage_usage(
     client: &reqwest::Client,
 ) -> Result<std::collections::HashMap<String, (u64, u64)>, String> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
 
     let query = "{__name__=~'kubelet_volume_stats_used_bytes|kubelet_volume_stats_capacity_bytes'}";
     let url = format!("{}/api/v1/query", prometheus_url);
@@ -883,64 +881,8 @@ async fn fetch_storage_usage(
     Ok(usage_map)
 }
 
-pub fn parse_k8s_quantity(q: &str) -> u64 {
-    let q = q.trim();
-    if q.is_empty() {
-        return 0;
-    }
-
-    // Split numeric part and suffix
-    let split_pos = q.find(|c: char| !c.is_numeric() && c != '.');
-    let (num_str, suffix) = match split_pos {
-        Some(pos) => q.split_at(pos),
-        None => (q, ""),
-    };
-
-    let val = num_str.parse::<f64>().unwrap_or(0.0);
-    let suffix = suffix.trim();
-
-    let multiplier: f64 = match suffix {
-        // Binary SI
-        "Ki" | "ki" => 1024.0,
-        "Mi" | "mi" => 1024.0 * 1024.0,
-        "Gi" | "gi" => 1024.0 * 1024.0 * 1024.0,
-        "Ti" | "ti" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        "Pi" | "pi" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        "Ei" | "ei" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
-        // Decimal SI
-        "k" | "K" => 1000.0,
-        "M" => 1000.0 * 1000.0,
-        "g" | "G" => 1000.0 * 1000.0 * 1000.0,
-        "t" | "T" => 1000.0 * 1000.0 * 1000.0 * 1000.0,
-        "p" | "P" => 1000.0 * 1000.0 * 1000.0 * 1000.0 * 1000.0,
-        "e" | "E" => 1000.0 * 1000.0 * 1000.0 * 1000.0 * 1000.0 * 1000.0,
-        "m" => 0.001, // milli
-        "" => 1.0,
-        _ => 1.0,
-    };
-
-    (val * multiplier) as u64
-}
-
-pub fn format_bytes(bytes: u64) -> String {
-    if bytes == 0 {
-        return "0 B".to_string();
-    }
-    let units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    let mut b = bytes as f64;
-    let mut i = 0;
-    while b >= 1024.0 && i < units.len() - 1 {
-        b /= 1024.0;
-        i += 1;
-    }
-    if b < 10.0 && i > 0 {
-        format!("{:.2} {}", b, units[i])
-    } else {
-        format!("{:.1} {}", b, units[i])
-    }
-}
-
-// Imports are at top
+pub use super::k8s_utils::{calculate_age_from_timestamp, format_bytes, parse_k8s_quantity};
+use crate::infrastructure::prometheus;
 
 pub async fn get_events() -> Result<Value, String> {
     let client = Client::try_default().await.map_err(|e| e.to_string())?;
@@ -1025,41 +967,6 @@ pub async fn get_pod_logs(namespace: &str, name: &str) -> Result<String, String>
 
     Ok(logs)
 }
-
-// Helper function to calculate age from k8s timestamp (kube 3.0 uses jiff::Timestamp)
-pub fn calculate_age_from_timestamp(
-    ts: &k8s_openapi::apimachinery::pkg::apis::meta::v1::Time,
-) -> String {
-    // Convert jiff::Timestamp to seconds since epoch
-    let created_secs = ts.0.as_second();
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-
-    let diff_secs = now_secs - created_secs;
-
-    if diff_secs < 0 {
-        return "0s".to_string();
-    }
-
-    let days = diff_secs / 86400;
-    let hours = (diff_secs % 86400) / 3600;
-    let minutes = (diff_secs % 3600) / 60;
-    let seconds = diff_secs % 60;
-
-    if days > 0 {
-        format!("{}d", days)
-    } else if hours > 0 {
-        format!("{}h", hours)
-    } else if minutes > 0 {
-        format!("{}m", minutes)
-    } else {
-        format!("{}s", seconds)
-    }
-}
-
-// End of file
 
 pub async fn delete_pod(
     client: &Option<std::sync::Arc<kube::Client>>,
@@ -1157,9 +1064,7 @@ pub async fn delete_error_pods(
 pub async fn fetch_node_metrics(
     client: &reqwest::Client,
 ) -> Result<std::collections::HashMap<String, (f64, f64, f64)>, String> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
 
     let url = format!("{}/api/v1/query", prometheus_url);
     let mut metrics_map: std::collections::HashMap<String, (f64, f64, f64)> =
@@ -1413,9 +1318,7 @@ pub async fn get_namespace_metrics(
     client: &reqwest::Client,
     window: Option<String>,
 ) -> Result<Value, String> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
 
     let url = format!("{}/api/v1/query", prometheus_url);
 
@@ -1512,9 +1415,7 @@ async fn query_prometheus_by_namespace(
 
 /// Fetch cluster-wide resource metrics (Usage, Requests, Limits, Capacity)
 pub async fn get_cluster_resource_metrics(client: &reqwest::Client) -> Result<Value, String> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
 
     let url = format!("{}/api/v1/query", prometheus_url);
 
@@ -1619,9 +1520,7 @@ async fn query_prometheus_scalar(client: &reqwest::Client, url: &str, query: &st
 
 /// Fetch failed jobs from Prometheus
 pub async fn get_failed_jobs(client: &reqwest::Client) -> Result<Value, String> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
 
     let url = format!("{}/api/v1/query", prometheus_url);
     let query = "kube_job_failed{condition=\"true\"} > 0";
@@ -1676,9 +1575,7 @@ pub async fn get_failed_jobs(client: &reqwest::Client) -> Result<Value, String> 
 async fn fetch_gpu_metrics_by_node(
     client: &reqwest::Client,
 ) -> std::collections::HashMap<String, (f64, f64, f64, f64)> {
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
     let url = format!("{}/api/v1/query", prometheus_url);
 
     let mut gpu_map: std::collections::HashMap<String, (f64, f64, f64, f64)> =
