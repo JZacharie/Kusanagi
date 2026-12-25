@@ -1,7 +1,7 @@
 use aws_sdk_s3::Client as S3Client;
 use chrono::{DateTime, Duration, Utc};
 use reqwest::Client;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::domain::entities::llm::{LlmConfig, LlmProvider};
 use crate::domain::services::llm_service::LlmService;
@@ -65,118 +65,28 @@ async fn fetch_fresh_news() -> Result<Value, String> {
 
     let mut all_news = Vec::new();
 
-    // Fetch from all sources concurrently (Organized in batches to avoid overwhelming)
+    // Fetch non-RSS/custom sources + declarative RSS sources in bounded batches
+    let (hn_news, github_news) =
+        tokio::join!(fetch_hackernews(&client), fetch_github_trending(&client));
 
-    // Batch 1: Tech & Security (Original + New Tech)
-    let (
-        hn_news,
-        korben_news,
-        github_news,
-        cncf_news,
-        stepsecurity_news,
-        lemagit_news,
-        usine_digitale_news,
-        frandroid_news,
-    ) = tokio::join!(
-        fetch_hackernews(&client),
-        fetch_korben(&client),
-        fetch_github_trending(&client),
-        fetch_cncf(&client),
-        fetch_stepsecurity(&client),
-        fetch_lemagit(&client),
-        fetch_usine_digitale(&client),
-        fetch_frandroid(&client)
-    );
+    let mut named_results: Vec<(&str, Result<Vec<Value>, String>)> =
+        Vec::with_capacity(RSS_SOURCES.len() + 2);
+    named_results.push(("hackernews", hn_news));
+    named_results.push(("github", github_news));
 
-    // Batch 2: Tech (More) & General News
-    let (
-        journal_du_geek_news,
-        silicon_news,
-        next_ink_news,
-        zdnet_news,
-        lemonde_news,
-        franceinfo_news,
-        figaro_news,
-        liberation_news,
-    ) = tokio::join!(
-        fetch_journal_du_geek(&client),
-        fetch_silicon(&client),
-        fetch_next_ink(&client),
-        fetch_zdnet(&client),
-        fetch_lemonde(&client),
-        fetch_franceinfo(&client),
-        fetch_lefigaro(&client),
-        fetch_liberation(&client)
-    );
-
-    // Batch 3: Cloud providers & ONU
-    let (aws_news, aws_new_news, gcp_news, azure_news, onu_news) = tokio::join!(
-        fetch_aws_blog(&client),
-        fetch_aws_new(&client),
-        fetch_gcp(&client),
-        fetch_azure(&client),
-        fetch_onu(&client)
-    );
-
-    // Batch 4: Kubernetes, Rust & Lyon Local
-    let (
-        k8s_news,
-        fluxcd_news,
-        rust_news,
-        inside_rust_news,
-        twir_news,
-        progres_news,
-        rue89lyon_news,
-        influx_news,
-        lyoncapitale_news,
-        grandlyon_news,
-    ) = tokio::join!(
-        fetch_kubernetes(&client),
-        fetch_fluxcd(&client),
-        fetch_rust_blog(&client),
-        fetch_inside_rust(&client),
-        fetch_this_week_in_rust(&client),
-        fetch_leprogres(&client),
-        fetch_rue89lyon(&client),
-        fetch_linflux(&client),
-        fetch_lyoncapitale(&client),
-        fetch_grandlyon(&client)
-    );
-
-    // Aggregate all results with per-source health tracking (#231)
-    let named_results: Vec<(&str, Result<Vec<Value>, String>)> = vec![
-        ("hackernews", hn_news),
-        ("korben", korben_news),
-        ("github", github_news),
-        ("cncf", cncf_news),
-        ("stepsecurity", stepsecurity_news),
-        ("lemagit", lemagit_news),
-        ("usine-digitale", usine_digitale_news),
-        ("frandroid", frandroid_news),
-        ("journaldugeek", journal_du_geek_news),
-        ("silicon", silicon_news),
-        ("next-ink", next_ink_news),
-        ("zdnet", zdnet_news),
-        ("lemonde", lemonde_news),
-        ("franceinfo", franceinfo_news),
-        ("figaro", figaro_news),
-        ("liberation", liberation_news),
-        ("aws", aws_news),
-        ("aws-new", aws_new_news),
-        ("gcp", gcp_news),
-        ("azure", azure_news),
-        ("onu", onu_news),
-        ("kubernetes", k8s_news),
-        ("fluxcd", fluxcd_news),
-        ("rust", rust_news),
-        ("inside-rust", inside_rust_news),
-        ("twir", twir_news),
-        ("leprogres", progres_news),
-        ("rue89lyon", rue89lyon_news),
-        ("linflux", influx_news),
-        ("lyoncapitale", lyoncapitale_news),
-        ("grandlyon", grandlyon_news),
-    ];
+    for chunk in RSS_SOURCES.chunks(8) {
+        let batch = futures::future::join_all(chunk.iter().map(|spec| {
+            let client = &client;
+            async move {
+                (
+                    spec.health_key,
+                    fetch_rss_feed(client, spec.url, spec.source_name, spec.icon).await,
+                )
+            }
+        }))
+        .await;
+        named_results.extend(batch);
+    }
 
     let fetch_ts = Utc::now().to_rfc3339();
     let mut source_health = serde_json::Map::new();
@@ -585,10 +495,6 @@ async fn fetch_hackernews_with_base_url(
     Ok(news_items)
 }
 
-async fn fetch_korben(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://korben.info/feed", "korben", "🔵").await
-}
-
 async fn fetch_github_trending(client: &Client) -> Result<Vec<Value>, String> {
     // GitHub trending doesn't have an official RSS, using a community service
     let items = fetch_rss_feed(
@@ -668,228 +574,196 @@ fn filter_nsfw_github_items(items: Vec<Value>, extra_blocked: Option<&str>) -> V
         .collect()
 }
 
-async fn fetch_cncf(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.cncf.io/feed/", "cncf", "📰").await
+struct RssSourceSpec {
+    health_key: &'static str,
+    source_name: &'static str,
+    url: &'static str,
+    icon: &'static str,
 }
 
-async fn fetch_stepsecurity(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.stepsecurity.io/blog/rss.xml",
-        "stepsecurity",
-        "🛡️",
-    )
-    .await
-}
-
-// --- General News ---
-
-async fn fetch_lemonde(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.lemonde.fr/rss/une.xml",
-        "lemonde",
-        "🗞️",
-    )
-    .await
-}
-
-async fn fetch_franceinfo(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.francetvinfo.fr/titres.rss",
-        "franceinfo",
-        "📻",
-    )
-    .await
-}
-
-async fn fetch_lefigaro(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.lefigaro.fr/rss/figaro_actualites.xml",
-        "lefigaro",
-        "🗞️",
-    )
-    .await
-}
-
-async fn fetch_liberation(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.liberation.fr/arc/outboundfeeds/rss-all/category/politique/?outputType=xml",
-        "liberation",
-        "🗳️",
-    )
-    .await
-}
-
-async fn fetch_onu(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://news.un.org/feed/subscribe/fr/news/all/rss.xml",
-        "onu",
-        "🇺🇳",
-    )
-    .await
-}
-
-// --- IT & Technology ---
-
-async fn fetch_lemagit(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.lemagit.fr/rss/ContentSyndication.xml",
-        "lemagit",
-        "💻",
-    )
-    .await
-}
-
-async fn fetch_usine_digitale(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.usine-digitale.fr/rss",
-        "usine-digitale",
-        "🤖",
-    )
-    .await
-}
-
-async fn fetch_frandroid(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.frandroid.com/feed", "frandroid", "📱").await
-}
-
-async fn fetch_journal_du_geek(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.journaldugeek.com/feed",
-        "journaldugeek",
-        "🎮",
-    )
-    .await
-}
-
-async fn fetch_silicon(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.silicon.fr/feed", "silicon", "💾").await
-}
-
-async fn fetch_next_ink(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://next.ink/feed/", "next-ink", "🖋️").await
-}
-
-async fn fetch_zdnet(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.zdnet.com/rss/news/", "zdnet", "📡").await
-}
-
-// --- Lyon Local News ---
-
-async fn fetch_leprogres(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.leprogres.fr/rss", "leprogres", "🦁").await
-}
-
-async fn fetch_rue89lyon(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://www.rue89lyon.fr/feed/", "rue89lyon", "🛣️").await
-}
-
-async fn fetch_linflux(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "http://www.linflux.com/category/lyon-et-region/feed/",
-        "linflux",
-        "📚",
-    )
-    .await
-}
-
-async fn fetch_lyoncapitale(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.lyoncapitale.fr/rss",
-        "lyoncapitale",
-        "🏙️",
-    )
-    .await
-}
-
-async fn fetch_grandlyon(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://www.grandlyon.com/flux-rss",
-        "grandlyon",
-        "🏢",
-    )
-    .await
-}
-
-// Cloud Providers
-async fn fetch_aws_blog(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://aws.amazon.com/blogs/aws/feed/",
-        "aws",
-        "☁️",
-    )
-    .await
-}
-
-async fn fetch_aws_new(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://aws.amazon.com/new/feed/", "aws-new", "🆕").await
-}
-
-async fn fetch_gcp(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://blog.google/products/google-cloud/rss/",
-        "gcp",
-        "☁️",
-    )
-    .await
-}
-
-async fn fetch_azure(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://azure.microsoft.com/en-us/blog/feed/",
-        "azure",
-        "☁️",
-    )
-    .await
-}
-
-// Kubernetes & Cloud Native
-async fn fetch_kubernetes(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://kubernetes.io/feed.xml", "kubernetes", "☸️").await
-}
-
-async fn fetch_fluxcd(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://fluxcd.io/blog/index.xml", "fluxcd", "🔄").await
-}
-
-// Rust Programming
-async fn fetch_rust_blog(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(client, "https://blog.rust-lang.org/feed.xml", "rust", "🦀").await
-}
-
-async fn fetch_inside_rust(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://blog.rust-lang.org/inside-rust/feed.xml",
-        "inside-rust",
-        "🔧",
-    )
-    .await
-}
-
-async fn fetch_this_week_in_rust(client: &Client) -> Result<Vec<Value>, String> {
-    fetch_rss_feed(
-        client,
-        "https://this-week-in-rust.org/rss.xml",
-        "twir",
-        "📰",
-    )
-    .await
-}
+const RSS_SOURCES: &[RssSourceSpec] = &[
+    // Tech & Security
+    RssSourceSpec {
+        health_key: "korben",
+        source_name: "korben",
+        url: "https://korben.info/feed",
+        icon: "🔵",
+    },
+    RssSourceSpec {
+        health_key: "cncf",
+        source_name: "cncf",
+        url: "https://www.cncf.io/feed/",
+        icon: "📰",
+    },
+    RssSourceSpec {
+        health_key: "stepsecurity",
+        source_name: "stepsecurity",
+        url: "https://www.stepsecurity.io/blog/rss.xml",
+        icon: "🛡️",
+    },
+    RssSourceSpec {
+        health_key: "lemagit",
+        source_name: "lemagit",
+        url: "https://www.lemagit.fr/rss/ContentSyndication.xml",
+        icon: "💻",
+    },
+    RssSourceSpec {
+        health_key: "usine-digitale",
+        source_name: "usine-digitale",
+        url: "https://www.usine-digitale.fr/rss",
+        icon: "🤖",
+    },
+    RssSourceSpec {
+        health_key: "frandroid",
+        source_name: "frandroid",
+        url: "https://www.frandroid.com/feed",
+        icon: "📱",
+    },
+    RssSourceSpec {
+        health_key: "journaldugeek",
+        source_name: "journaldugeek",
+        url: "https://www.journaldugeek.com/feed",
+        icon: "🎮",
+    },
+    RssSourceSpec {
+        health_key: "silicon",
+        source_name: "silicon",
+        url: "https://www.silicon.fr/feed",
+        icon: "💾",
+    },
+    RssSourceSpec {
+        health_key: "next-ink",
+        source_name: "next-ink",
+        url: "https://next.ink/feed/",
+        icon: "🖋️",
+    },
+    RssSourceSpec {
+        health_key: "zdnet",
+        source_name: "zdnet",
+        url: "https://www.zdnet.com/rss/news/",
+        icon: "📡",
+    },
+    // General News
+    RssSourceSpec {
+        health_key: "lemonde",
+        source_name: "lemonde",
+        url: "https://www.lemonde.fr/rss/une.xml",
+        icon: "🗞️",
+    },
+    RssSourceSpec {
+        health_key: "franceinfo",
+        source_name: "franceinfo",
+        url: "https://www.francetvinfo.fr/titres.rss",
+        icon: "📻",
+    },
+    RssSourceSpec {
+        health_key: "figaro",
+        source_name: "lefigaro",
+        url: "https://www.lefigaro.fr/rss/figaro_actualites.xml",
+        icon: "🗞️",
+    },
+    RssSourceSpec {
+        health_key: "liberation",
+        source_name: "liberation",
+        url:
+            "https://www.liberation.fr/arc/outboundfeeds/rss-all/category/politique/?outputType=xml",
+        icon: "🗳️",
+    },
+    RssSourceSpec {
+        health_key: "onu",
+        source_name: "onu",
+        url: "https://news.un.org/feed/subscribe/fr/news/all/rss.xml",
+        icon: "🇺🇳",
+    },
+    // Cloud Providers
+    RssSourceSpec {
+        health_key: "aws",
+        source_name: "aws",
+        url: "https://aws.amazon.com/blogs/aws/feed/",
+        icon: "☁️",
+    },
+    RssSourceSpec {
+        health_key: "aws-new",
+        source_name: "aws-new",
+        url: "https://aws.amazon.com/new/feed/",
+        icon: "🆕",
+    },
+    RssSourceSpec {
+        health_key: "gcp",
+        source_name: "gcp",
+        url: "https://blog.google/products/google-cloud/rss/",
+        icon: "☁️",
+    },
+    RssSourceSpec {
+        health_key: "azure",
+        source_name: "azure",
+        url: "https://azure.microsoft.com/en-us/blog/feed/",
+        icon: "☁️",
+    },
+    // Kubernetes & Cloud Native
+    RssSourceSpec {
+        health_key: "kubernetes",
+        source_name: "kubernetes",
+        url: "https://kubernetes.io/feed.xml",
+        icon: "☸️",
+    },
+    RssSourceSpec {
+        health_key: "fluxcd",
+        source_name: "fluxcd",
+        url: "https://fluxcd.io/blog/index.xml",
+        icon: "🔄",
+    },
+    // Rust Programming
+    RssSourceSpec {
+        health_key: "rust",
+        source_name: "rust",
+        url: "https://blog.rust-lang.org/feed.xml",
+        icon: "🦀",
+    },
+    RssSourceSpec {
+        health_key: "inside-rust",
+        source_name: "inside-rust",
+        url: "https://blog.rust-lang.org/inside-rust/feed.xml",
+        icon: "🔧",
+    },
+    RssSourceSpec {
+        health_key: "twir",
+        source_name: "twir",
+        url: "https://this-week-in-rust.org/rss.xml",
+        icon: "📰",
+    },
+    // Lyon Local News
+    RssSourceSpec {
+        health_key: "leprogres",
+        source_name: "leprogres",
+        url: "https://www.leprogres.fr/rss",
+        icon: "🦁",
+    },
+    RssSourceSpec {
+        health_key: "rue89lyon",
+        source_name: "rue89lyon",
+        url: "https://www.rue89lyon.fr/feed/",
+        icon: "🛣️",
+    },
+    RssSourceSpec {
+        health_key: "linflux",
+        source_name: "linflux",
+        url: "http://www.linflux.com/category/lyon-et-region/feed/",
+        icon: "📚",
+    },
+    RssSourceSpec {
+        health_key: "lyoncapitale",
+        source_name: "lyoncapitale",
+        url: "https://www.lyoncapitale.fr/rss",
+        icon: "🏙️",
+    },
+    RssSourceSpec {
+        health_key: "grandlyon",
+        source_name: "grandlyon",
+        url: "https://www.grandlyon.com/flux-rss",
+        icon: "🏢",
+    },
+];
 
 async fn fetch_rss_feed(
     client: &Client,
@@ -1315,7 +1189,10 @@ pub fn sanitize_untrusted_news_text(input: &str) -> SanitizedNewsText {
     // Neutralize delimiter breakout tags (case-insensitive).
     for (tag, escaped) in [
         ("<untrusted_news_content>", "&lt;untrusted_news_content&gt;"),
-        ("</untrusted_news_content>", "&lt;/untrusted_news_content&gt;"),
+        (
+            "</untrusted_news_content>",
+            "&lt;/untrusted_news_content&gt;",
+        ),
         ("<untrusted_news_content", "&lt;untrusted_news_content"),
         ("</untrusted_news_content", "&lt;/untrusted_news_content"),
         ("<system>", "&lt;system&gt;"),
@@ -1903,7 +1780,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_hackernews_ask_hn_fallback_and_partial_errors() {
-        use axum::{Json, Router, extract::Path, http::StatusCode, routing::get};
+        use axum::{extract::Path, http::StatusCode, routing::get, Json, Router};
         use std::time::Duration as StdDuration;
 
         let app = Router::new()
@@ -1988,7 +1865,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_hackernews_concurrent_execution_bounded_by_10() {
-        use axum::{Json, Router, extract::Path, routing::get};
+        use axum::{extract::Path, routing::get, Json, Router};
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::time::Duration as StdDuration;
 
@@ -2053,7 +1930,7 @@ mod tests {
 
     #[tokio::test]
     async fn translate_news_skips_when_api_key_missing_or_empty() {
-        use axum::{Json, Router, routing::post};
+        use axum::{routing::post, Json, Router};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let call_count = Arc::new(AtomicUsize::new(0));
@@ -2102,7 +1979,7 @@ mod tests {
 
     #[tokio::test]
     async fn translate_news_skips_french_sources_and_translates_non_french() {
-        use axum::{Json, Router, routing::post};
+        use axum::{routing::post, Json, Router};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let call_count = Arc::new(AtomicUsize::new(0));
@@ -2168,7 +2045,7 @@ mod tests {
 
     #[tokio::test]
     async fn translate_news_preserves_original_items_on_http_error() {
-        use axum::{Router, http::StatusCode, routing::post};
+        use axum::{http::StatusCode, routing::post, Router};
 
         let app = Router::new().route(
             "/chat/completions",
@@ -2314,7 +2191,10 @@ mod tests {
         let korben = deduped.iter().find(|i| i["source"] == "korben").unwrap();
         assert_eq!(korben["published_at"], "2026-12-20T12:00:00Z");
 
-        let hn = deduped.iter().find(|i| i["source"] == "hackernews").unwrap();
+        let hn = deduped
+            .iter()
+            .find(|i| i["source"] == "hackernews")
+            .unwrap();
         assert_eq!(hn["published_at"], "2026-12-20T10:00:00Z");
     }
 
