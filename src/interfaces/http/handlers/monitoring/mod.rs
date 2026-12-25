@@ -119,7 +119,7 @@ pub async fn enphase_history_handler(
 
 /// Debug endpoint for Enphase data
 pub async fn enphase_debug_handler(
-    axum::extract::State(_state): axum::extract::State<crate::state::AppState>,
+    axum::extract::State(state): axum::extract::State<crate::state::AppState>,
 ) -> impl IntoResponse {
     use std::env;
 
@@ -138,8 +138,8 @@ pub async fn enphase_debug_handler(
     let entity_id = "sensor.envoy_122304017410_current_power_production";
     let entity_url = format!("{}/api/states/{}", ha_url, entity_id);
 
-    let client = reqwest::Client::new();
-    let result = client
+    let result = state
+        .http_client
         .get(&entity_url)
         .header("Authorization", format!("Bearer {}", ha_token))
         .timeout(std::time::Duration::from_secs(5))
@@ -714,32 +714,13 @@ pub async fn litellm_metrics_handler(
 
 /// Helper to query Prometheus and extract a scalar value
 async fn query_prometheus_scalar(client: &reqwest::Client, url: &str, query: &str) -> Option<f64> {
-    let response = client
-        .get(url)
-        .query(&[("query", query)])
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await
-        .ok()?;
-
-    if !response.status().is_success() {
-        return None;
-    }
-
-    let body: serde_json::Value = response.json().await.ok()?;
-
-    // Extract value from Prometheus response format
-    // {"data":{"result":[{"value":[timestamp, "value"]}]}}
-    body.get("data")?
-        .get("result")?
-        .as_array()?
-        .first()?
-        .get("value")?
-        .as_array()?
-        .get(1)?
-        .as_str()?
-        .parse::<f64>()
-        .ok()
+    crate::infrastructure::prometheus::query_scalar_url(
+        client,
+        url,
+        query,
+        std::time::Duration::from_secs(5),
+    )
+    .await
 }
 
 /// Try to fetch Enphase data from Home Assistant

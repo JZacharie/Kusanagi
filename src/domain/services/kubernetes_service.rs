@@ -1608,30 +1608,13 @@ pub async fn get_cluster_resource_metrics(client: &reqwest::Client) -> Result<Va
 
 /// Helper to query Prometheus and extract a scalar value
 async fn query_prometheus_scalar(client: &reqwest::Client, url: &str, query: &str) -> Option<f64> {
-    let response = client
-        .get(url)
-        .query(&[("query", query)])
-        .timeout(std::time::Duration::from_secs(5))
-        .send()
-        .await
-        .ok()?;
-
-    if !response.status().is_success() {
-        return None;
-    }
-
-    let body: serde_json::Value = response.json().await.ok()?;
-
-    body.get("data")?
-        .get("result")?
-        .as_array()?
-        .first()?
-        .get("value")?
-        .as_array()?
-        .get(1)?
-        .as_str()?
-        .parse::<f64>()
-        .ok()
+    crate::infrastructure::prometheus::query_scalar_url(
+        client,
+        url,
+        query,
+        std::time::Duration::from_secs(5),
+    )
+    .await
 }
 
 /// Fetch failed jobs from Prometheus

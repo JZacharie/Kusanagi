@@ -5,63 +5,91 @@
 
 const ThemeManager = {
     themes: {
+        section9pro: {
+            name: 'Section 9 Pro',
+            class: 'theme-section9-pro',
+            icon: '🏛️',
+            mode: 'light',
+            themeColor: '#F3EEE7'
+        },
         cyberpunk: {
             name: 'Cyberpunk',
             class: 'theme-cyberpunk',
-            icon: '⚡'
+            icon: '⚡',
+            mode: 'dark',
+            themeColor: '#0a0f1e'
         },
         modern: {
             name: 'Modern 2026',
             class: 'theme-modern',
-            icon: '✨'
+            icon: '✨',
+            mode: 'dark',
+            themeColor: '#0f172a'
         },
         lootdrop: {
             name: 'Loot-Drop',
             class: 'theme-loot-drop',
-            icon: '💎'
+            icon: '💎',
+            mode: 'dark',
+            themeColor: '#0b0e14'
         },
         fundy: {
             name: 'Fundy Swiss',
             class: 'theme-fundy',
-            icon: '🇨🇭'
+            icon: '🇨🇭',
+            mode: 'dark',
+            themeColor: '#05070a'
         },
         white: {
             name: 'Pristine White',
             class: 'theme-white',
-            icon: '⚪'
+            icon: '⚪',
+            mode: 'light',
+            themeColor: '#ffffff'
         },
         apple: {
             name: 'Apple Style',
             class: 'theme-apple',
-            icon: '🍎'
+            icon: '🍎',
+            mode: 'light',
+            themeColor: '#ffffff'
         },
         notebook: {
             name: 'Notebook',
             class: 'theme-notebook',
-            icon: '📒'
+            icon: '📒',
+            mode: 'light',
+            themeColor: '#fffdf7'
         }
     },
 
+    defaultTheme: 'section9pro',
     storageKey: 'kusanagi_active_theme',
-    prevThemeKey: 'kusanagi_prev_dark_theme',
+    prevDarkThemeKey: 'kusanagi_prev_dark_theme',
+    prevLightThemeKey: 'kusanagi_prev_light_theme',
+
+    getActiveThemeKey() {
+        const saved = localStorage.getItem(this.storageKey);
+        return saved && this.themes[saved] ? saved : this.defaultTheme;
+    },
 
     init() {
-        const savedTheme = localStorage.getItem(this.storageKey) || 'cyberpunk';
-        this.applyTheme(savedTheme);
+        this.applyTheme(this.getActiveThemeKey());
         this.renderSwitcher();
         this.renderModeSwitch();
     },
 
     toggleMode() {
-        const currentTheme = localStorage.getItem(this.storageKey) || 'cyberpunk';
-        if (currentTheme === 'white') {
-            // Switch back to previous dark theme
-            const prevDark = localStorage.getItem(this.prevThemeKey) || 'cyberpunk';
-            this.setTheme(prevDark);
+        const currentKey = this.getActiveThemeKey();
+        const currentTheme = this.themes[currentKey];
+        if (currentTheme.mode === 'light') {
+            localStorage.setItem(this.prevLightThemeKey, currentKey);
+            const prevDark = localStorage.getItem(this.prevDarkThemeKey);
+            this.setTheme(prevDark && this.themes[prevDark] ? prevDark : 'modern');
         } else {
-            // Save current dark theme and switch to white
-            localStorage.setItem(this.prevThemeKey, currentTheme);
-            this.setTheme('white');
+            localStorage.setItem(this.prevDarkThemeKey, currentKey);
+            const prevLight = localStorage.getItem(this.prevLightThemeKey);
+            this.setTheme(prevLight && this.themes[prevLight] ? prevLight : 'section9pro');
         }
     },
 
@@ -69,14 +97,14 @@ const ThemeManager = {
         const container = document.getElementById('theme-mode-switch-container');
         if (!container) return;
 
-        const currentTheme = localStorage.getItem(this.storageKey) || 'cyberpunk';
-        const isWhite = currentTheme === 'white';
+        const currentTheme = this.themes[this.getActiveThemeKey()];
+        const isLight = currentTheme.mode === 'light';
 
         container.innerHTML = `
             <button class="cyber-btn mode-toggle-btn" onclick="ThemeManager.toggleMode()" 
-                    title="${isWhite ? 'Switch to Dark Mode' : 'Switch to Light Mode'}"
+                    title="${isLight ? 'Switch to Dark Mode' : 'Switch to Light Mode (Section 9 Pro)'}"
                     style="width: 40px; height: 40px; border-radius: 50%; padding: 0; display: flex; align-items: center; justify-content: center;">
-                ${isWhite ? '🌙' : '☀️'}
+                ${isLight ? '🌙' : '☀️'}
             </button>
         `;
     },
@@ -90,7 +118,8 @@ const ThemeManager = {
     },
 
     applyTheme(themeName) {
-        const theme = this.themes[themeName];
+        const key = this.themes[themeName] ? themeName : this.defaultTheme;
+        const theme = this.themes[key];
 
         // Remove all theme classes from body
         Object.values(this.themes).forEach(t => {
@@ -100,8 +129,13 @@ const ThemeManager = {
         // Add active theme class
         document.body.classList.add(theme.class);
 
-        // Update root attribute for specific CSS selection if needed
-        document.documentElement.setAttribute('data-theme-name', themeName);
+        // Update root attributes & browser chrome theme-color
+        document.documentElement.setAttribute('data-theme-name', key);
+        document.documentElement.setAttribute('data-theme', theme.mode);
+        const metaThemeColor = document.querySelector('meta[name="theme-color"]');
+        if (metaThemeColor && theme.themeColor) {
+            metaThemeColor.setAttribute('content', theme.themeColor);
+        }
 
         // Update switcher UI if it exists
         const display = document.getElementById('active-theme-name');
@@ -112,7 +146,7 @@ const ThemeManager = {
         const container = document.getElementById('theme-switcher-container');
         if (!container) return;
 
-        const activeTheme = localStorage.getItem(this.storageKey) || 'cyberpunk';
+        const activeTheme = this.getActiveThemeKey();
 
         container.innerHTML = `
             <div class="theme-dropdown">

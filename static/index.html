@@ -58,10 +58,11 @@
     <link rel="stylesheet" href="/static/css/white.css">
     <link rel="stylesheet" href="/static/css/apple.css">
     <link rel="stylesheet" href="/static/css/notebook.css">
+    <link rel="stylesheet" href="/static/css/section9-pro.css?v={{VERSION}}">
     <link rel="stylesheet" href="/static/css/argocd.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
     <link
-        href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Inter:wght@400;700&family=Rajdhani:wght@500;700&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Orbitron:wght@400;700&family=Inter:wght@400;700&family=Rajdhani:wght@500;700&display=swap"
         rel="stylesheet">
 
     <!-- Core UI & Utilities -->
@@ -184,13 +185,13 @@
                 <div class="nav-section-title">Platform</div>
                 <ul class="nav-menu">
                     <li class="nav-item">
-                        <li class="nav-item">
                         <a class="nav-link" data-page="applications" href="#applications">
                             <i class="mdi mdi-apps-box"></i>
                             <span class="nav-link-text">Applications 360°</span>
                         </a>
                     </li>
-                    <a class="nav-link" data-page="argocd" href="#argocd">
+                    <li class="nav-item">
+                        <a class="nav-link" data-page="argocd" href="#argocd">
                             <i class="mdi mdi-rocket-launch"></i>
                             <span class="nav-link-text">ArgoCD</span>
                         </a>
@@ -783,7 +784,7 @@
                             <li>Images are pulled directly from Docker Hub via <code>docker://</code> template.</li>
                             <li>The target node must support unprivileged OCI containers.</li>
                             <li>Default network: <code>vmbr0</code>, DHCP.</li>
-                        }
+                        </ul>
                         <p style="margin-top: 1rem; color: var(--neon-pink); font-size: 0.8rem;">⚠ IMPORTANT: Volume and complex network configurations are not yet supported.</p>
                     </div>
                 </div>

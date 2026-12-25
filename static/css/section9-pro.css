@@ -1,0 +1,615 @@
+/* ============================================================================
+   KUSANAGI — Section 9 Pro Theme
+   Charte Frugale : Pierre (#F3EEE7), Terracotta (#943E20) & Vert Forêt (#1A5240)
+   Contrastes WCAG AA (>= 4.5:1) · Editorial / Architectural Control Plane
+   ============================================================================ */
+
+body.theme-section9-pro {
+  /* Core Palette — Section 9 Pro */
+  --s9-stone-bg: #F3EEE7;
+  --s9-stone-soft: #E8E0D5;
+  --s9-surface: #FFFDFA;
+  --s9-border: #D3C8BA;
+  --s9-ink: #26221F;
+  --s9-ink-muted: #524A43;
+  --s9-slate: #4A525A;
+
+  /* Dominants */
+  --s9-terracotta: #943E20;
+  --s9-terracotta-dark: #75311B;
+  --s9-terracotta-tint: #F6E8E2;
+  --s9-green: #1A5240;
+  --s9-green-tint: #E5F0EC;
+
+  /* Purposeful Signals (WCAG AA >= 4.5:1) */
+  --s9-blue: #224C72;
+  --s9-blue-tint: #E6EFF6;
+  --s9-orange: #94430E;
+  --s9-orange-tint: #F9EDE3;
+  --s9-red: #8F2223;
+  --s9-red-tint: #F7E7E7;
+
+  /* Typography */
+  --s9-font-display: 'Bricolage Grotesque', -apple-system, BlinkMacSystemFont, sans-serif;
+  --s9-font-sans: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --s9-font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Radii & Shadows */
+  --s9-radius-sm: 6px;
+  --s9-radius-md: 8px;
+  --s9-radius-lg: 10px;
+  --s9-shadow-sm: 0 1px 2px rgba(38, 34, 31, 0.05);
+  --s9-shadow-md: 0 6px 18px rgba(38, 34, 31, 0.08);
+  --s9-shadow-lg: 0 14px 32px rgba(38, 34, 31, 0.14);
+
+  /* Compatibility mapping for all Kusanagi partials & legacy CSS vars */
+  --dark-bg: var(--s9-stone-bg);
+  --darker-bg: var(--s9-stone-soft);
+  --bg-main: var(--s9-stone-bg);
+  --bg-surface: var(--s9-surface);
+  --bg-surface-elevated: var(--s9-stone-soft);
+  --border-color: var(--s9-border);
+  --border-hover: var(--s9-slate);
+  --text-primary: var(--s9-ink);
+  --text-secondary: var(--s9-ink-muted);
+
+  --neon-cyan: var(--s9-terracotta);
+  --neon-blue: var(--s9-blue);
+  --neon-green: var(--s9-green);
+  --neon-orange: var(--s9-orange);
+  --neon-pink: var(--s9-red);
+  --neon-magenta: var(--s9-terracotta-dark);
+  --neon-purple: var(--s9-blue);
+
+  --sidebar-bg: var(--s9-surface);
+  --sidebar-border: var(--s9-border);
+  --sidebar-text: var(--s9-ink);
+  --sidebar-hover: var(--s9-stone-soft);
+  --sidebar-active: var(--s9-terracotta-tint);
+
+  background-color: var(--s9-stone-bg);
+  color: var(--s9-ink);
+  font-family: var(--s9-font-sans);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Disable cyberpunk visual noise */
+body.theme-section9-pro .grid-bg,
+body.theme-section9-pro .scanlines {
+  display: none !important;
+}
+
+/* Typography & Links */
+body.theme-section9-pro h1,
+body.theme-section9-pro h2,
+body.theme-section9-pro h3,
+body.theme-section9-pro .header-title,
+body.theme-section9-pro .section-title,
+body.theme-section9-pro .card-title,
+body.theme-section9-pro .modal-title {
+  font-family: var(--s9-font-display);
+  color: var(--s9-ink);
+  text-shadow: none !important;
+  letter-spacing: -0.015em;
+}
+
+body.theme-section9-pro code,
+body.theme-section9-pro pre,
+body.theme-section9-pro .mono,
+body.theme-section9-pro .nav-badge,
+body.theme-section9-pro .badge,
+body.theme-section9-pro .status-badge {
+  font-family: var(--s9-font-mono);
+}
+
+body.theme-section9-pro a {
+  color: var(--s9-terracotta);
+  text-decoration: none;
+}
+
+body.theme-section9-pro a:hover {
+  color: var(--s9-terracotta-dark);
+}
+
+body.theme-section9-pro ::selection {
+  background: var(--s9-terracotta-tint);
+  color: var(--s9-terracotta-dark);
+}
+
+/* ============================================================================
+   SIDEBAR NAVIGATION
+   ============================================================================ */
+
+body.theme-section9-pro .sidebar {
+  background: var(--s9-surface) !important;
+  border-right: 1px solid var(--s9-border) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .sidebar-header {
+  border-bottom: 1px solid var(--s9-border) !important;
+  background: var(--s9-surface) !important;
+}
+
+body.theme-section9-pro .sidebar-logo-text {
+  font-family: var(--s9-font-display) !important;
+  font-weight: 700 !important;
+  color: var(--s9-ink) !important;
+  text-shadow: none !important;
+  letter-spacing: 0.04em !important;
+}
+
+body.theme-section9-pro .nav-section-title {
+  font-family: var(--s9-font-mono) !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.08em !important;
+  text-transform: uppercase !important;
+  color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .nav-link {
+  color: var(--s9-ink-muted) !important;
+  border-radius: var(--s9-radius-sm) !important;
+  border-left: 3px solid transparent !important;
+  font-weight: 500 !important;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease !important;
+}
+
+body.theme-section9-pro .nav-link:hover {
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-ink) !important;
+  text-decoration: none !important;
+}
+
+body.theme-section9-pro .nav-link.active {
+  background: var(--s9-terracotta-tint) !important;
+  color: var(--s9-terracotta-dark) !important;
+  border-left-color: var(--s9-terracotta) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .nav-link.active i {
+  color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .nav-badge {
+  background: var(--s9-terracotta-tint) !important;
+  color: var(--s9-terracotta-dark) !important;
+  border: 1px solid var(--s9-terracotta) !important;
+  border-radius: 5px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+/* ============================================================================
+   TOP HEADER, STATUS BAR & QUICK LINKS
+   ============================================================================ */
+
+body.theme-section9-pro .content-header,
+body.theme-section9-pro .main-header,
+body.theme-section9-pro header {
+  background: rgba(243, 238, 231, 0.94) !important;
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--s9-border) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .header-title {
+  background: none !important;
+  -webkit-text-fill-color: var(--s9-ink) !important;
+  color: var(--s9-ink) !important;
+  font-weight: 700 !important;
+}
+
+body.theme-section9-pro .status-bar,
+body.theme-section9-pro .system-status-bar {
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-ink) !important;
+  border-bottom: 1px solid var(--s9-border) !important;
+  font-family: var(--s9-font-mono) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+}
+
+body.theme-section9-pro .links-bar,
+body.theme-section9-pro .quick-links-bar {
+  background: var(--s9-surface) !important;
+  border-bottom: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .service-link,
+body.theme-section9-pro .ext-link,
+body.theme-section9-pro .quick-link {
+  background: var(--s9-surface) !important;
+  color: var(--s9-ink) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-sm) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .service-link:hover,
+body.theme-section9-pro .ext-link:hover,
+body.theme-section9-pro .quick-link:hover {
+  background: var(--s9-stone-soft) !important;
+  border-color: var(--s9-terracotta) !important;
+  color: var(--s9-terracotta-dark) !important;
+  text-decoration: none !important;
+}
+
+body.theme-section9-pro .export-trigger {
+  background: var(--s9-terracotta) !important;
+  color: var(--s9-surface) !important;
+  border: 1px solid var(--s9-terracotta-dark) !important;
+  box-shadow: var(--s9-shadow-md) !important;
+}
+
+body.theme-section9-pro .export-menu {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  box-shadow: var(--s9-shadow-md) !important;
+}
+
+body.theme-section9-pro .export-btn {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .export-btn:hover {
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-terracotta-dark) !important;
+}
+
+/* ============================================================================
+   BUTTONS, TABS & THEME SWITCHER
+   ============================================================================ */
+
+body.theme-section9-pro .cyber-btn,
+body.theme-section9-pro .btn,
+body.theme-section9-pro button.action-btn {
+  background: var(--s9-surface) !important;
+  color: var(--s9-ink) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-sm) !important;
+  font-family: var(--s9-font-sans) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  text-transform: none !important;
+  letter-spacing: 0.01em !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease !important;
+}
+
+body.theme-section9-pro .cyber-btn:hover,
+body.theme-section9-pro .btn:hover,
+body.theme-section9-pro button.action-btn:hover {
+  background: var(--s9-stone-soft) !important;
+  border-color: var(--s9-slate) !important;
+  color: var(--s9-ink) !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .cyber-btn.primary,
+body.theme-section9-pro .btn-primary,
+body.theme-section9-pro .chat-send-btn {
+  background: var(--s9-terracotta) !important;
+  border-color: var(--s9-terracotta) !important;
+  color: var(--s9-surface) !important;
+}
+
+body.theme-section9-pro .cyber-btn.primary:hover,
+body.theme-section9-pro .btn-primary:hover,
+body.theme-section9-pro .chat-send-btn:hover {
+  background: var(--s9-terracotta-dark) !important;
+  border-color: var(--s9-terracotta-dark) !important;
+  color: var(--s9-surface) !important;
+}
+
+body.theme-section9-pro .cyber-btn.danger,
+body.theme-section9-pro .btn-danger {
+  background: var(--s9-red-tint) !important;
+  border-color: var(--s9-red) !important;
+  color: var(--s9-red) !important;
+}
+
+body.theme-section9-pro .cyber-btn.danger:hover,
+body.theme-section9-pro .btn-danger:hover {
+  background: var(--s9-red) !important;
+  color: var(--s9-surface) !important;
+}
+
+body.theme-section9-pro .tab-btn {
+  background: transparent !important;
+  color: var(--s9-ink-muted) !important;
+  border: 1px solid transparent !important;
+  border-bottom: 2px solid transparent !important;
+  border-radius: var(--s9-radius-sm) !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .tab-btn:hover {
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .tab-btn.active {
+  background: var(--s9-terracotta-tint) !important;
+  color: var(--s9-terracotta-dark) !important;
+  border-bottom-color: var(--s9-terracotta) !important;
+}
+
+/* Theme dropdown menu */
+body.theme-section9-pro .theme-menu {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-md) !important;
+  box-shadow: var(--s9-shadow-md) !important;
+  padding: 4px !important;
+}
+
+body.theme-section9-pro .theme-option {
+  color: var(--s9-ink) !important;
+  border-radius: 5px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+}
+
+body.theme-section9-pro .theme-option:hover {
+  background: var(--s9-stone-soft) !important;
+}
+
+body.theme-section9-pro .theme-option.active {
+  background: var(--s9-terracotta-tint) !important;
+  color: var(--s9-terracotta-dark) !important;
+  font-weight: 600 !important;
+}
+
+/* ============================================================================
+   CARDS, METRICS & SECTION TITLES
+   ============================================================================ */
+
+body.theme-section9-pro .section-title {
+  color: var(--s9-ink) !important;
+  border-bottom: 2px solid var(--s9-border) !important;
+  padding-bottom: 8px;
+}
+
+body.theme-section9-pro .section-title::before {
+  display: none !important;
+}
+
+body.theme-section9-pro .stat-box,
+body.theme-section9-pro .metric-box,
+body.theme-section9-pro .metric-card,
+body.theme-section9-pro .node-card,
+body.theme-section9-pro .pod-card,
+body.theme-section9-pro .app-card,
+body.theme-section9-pro .overview-card,
+body.theme-section9-pro .card,
+body.theme-section9-pro .panel,
+body.theme-section9-pro .issues-table-container {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-lg) !important;
+  box-shadow: var(--s9-shadow-sm) !important;
+  color: var(--s9-ink) !important;
+  backdrop-filter: none !important;
+}
+
+body.theme-section9-pro .stat-box:hover,
+body.theme-section9-pro .node-card:hover,
+body.theme-section9-pro .pod-card:hover,
+body.theme-section9-pro .app-card:hover {
+  border-color: var(--s9-slate) !important;
+  box-shadow: var(--s9-shadow-md) !important;
+  transform: none !important;
+}
+
+body.theme-section9-pro .stat-value,
+body.theme-section9-pro .metric-value,
+body.theme-section9-pro .kpi-num {
+  font-family: var(--s9-font-display) !important;
+  color: var(--s9-terracotta) !important;
+  font-weight: 700 !important;
+  text-shadow: none !important;
+}
+
+body.theme-section9-pro .stat-label,
+body.theme-section9-pro .metric-label,
+body.theme-section9-pro .text-muted,
+body.theme-section9-pro .card-subtitle {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .metric-bar,
+body.theme-section9-pro .progress-bar {
+  background: var(--s9-stone-soft) !important;
+  border-radius: 4px !important;
+  overflow: hidden;
+}
+
+body.theme-section9-pro .metric-bar-fill,
+body.theme-section9-pro .progress-fill {
+  background: var(--s9-terracotta) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .metric-bar-fill.ok,
+body.theme-section9-pro .progress-fill.healthy {
+  background: var(--s9-green) !important;
+}
+
+body.theme-section9-pro #solar-24h-graph {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-md) !important;
+}
+
+/* ============================================================================
+   TABLES & LISTS
+   ============================================================================ */
+
+body.theme-section9-pro .issues-table-header {
+  background: var(--s9-stone-soft) !important;
+  border-bottom: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro table,
+body.theme-section9-pro .issues-table {
+  background: var(--s9-surface) !important;
+  color: var(--s9-ink) !important;
+  border-collapse: collapse;
+}
+
+body.theme-section9-pro table th,
+body.theme-section9-pro .issues-table th {
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-ink-muted) !important;
+  font-family: var(--s9-font-mono) !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  border-bottom: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro table td,
+body.theme-section9-pro .issues-table td {
+  color: var(--s9-ink) !important;
+  border-bottom: 1px solid var(--s9-stone-soft) !important;
+}
+
+body.theme-section9-pro table tbody tr:hover,
+body.theme-section9-pro .issues-table tbody tr:hover {
+  background: var(--s9-stone-bg) !important;
+}
+
+/* ============================================================================
+   STATUS BADGES & SEMANTIC SIGNALS (WCAG AA)
+   ============================================================================ */
+
+body.theme-section9-pro .badge,
+body.theme-section9-pro .status-badge {
+  border-radius: 5px !important;
+  padding: 3px 8px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  border: 1px solid var(--s9-border) !important;
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-ink) !important;
+  text-shadow: none !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .status-ok,
+body.theme-section9-pro .status-healthy,
+body.theme-section9-pro .status-running,
+body.theme-section9-pro .status-synced,
+body.theme-section9-pro .badge-success {
+  background: var(--s9-green-tint) !important;
+  border-color: var(--s9-green) !important;
+  color: var(--s9-green) !important;
+}
+
+body.theme-section9-pro .status-info,
+body.theme-section9-pro .badge-info {
+  background: var(--s9-blue-tint) !important;
+  border-color: var(--s9-blue) !important;
+  color: var(--s9-blue) !important;
+}
+
+body.theme-section9-pro .status-warning,
+body.theme-section9-pro .status-pending,
+body.theme-section9-pro .status-degraded,
+body.theme-section9-pro .badge-warning {
+  background: var(--s9-orange-tint) !important;
+  border-color: var(--s9-orange) !important;
+  color: var(--s9-orange) !important;
+}
+
+body.theme-section9-pro .status-error,
+body.theme-section9-pro .status-failed,
+body.theme-section9-pro .status-critical,
+body.theme-section9-pro .badge-danger {
+  background: var(--s9-red-tint) !important;
+  border-color: var(--s9-red) !important;
+  color: var(--s9-red) !important;
+}
+
+/* ============================================================================
+   INPUTS, LOGS, TERMINAL, CHAT & MODALS
+   ============================================================================ */
+
+body.theme-section9-pro input,
+body.theme-section9-pro select,
+body.theme-section9-pro textarea,
+body.theme-section9-pro .chat-input {
+  background: var(--s9-surface) !important;
+  color: var(--s9-ink) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-sm) !important;
+  font-family: var(--s9-font-sans) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro input:focus,
+body.theme-section9-pro select:focus,
+body.theme-section9-pro textarea:focus,
+body.theme-section9-pro .chat-input:focus {
+  outline: none !important;
+  border-color: var(--s9-terracotta) !important;
+  box-shadow: 0 0 0 3px var(--s9-terracotta-tint) !important;
+}
+
+body.theme-section9-pro .terminal,
+body.theme-section9-pro .log-viewer,
+body.theme-section9-pro pre {
+  background: #26221F !important;
+  color: #F3EEE7 !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-md) !important;
+  font-family: var(--s9-font-mono) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .chat-container {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-lg) !important;
+}
+
+body.theme-section9-pro .modal-content,
+body.theme-section9-pro .notification,
+body.theme-section9-pro .toast {
+  background: var(--s9-surface) !important;
+  color: var(--s9-ink) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-lg) !important;
+  box-shadow: var(--s9-shadow-lg) !important;
+}
+
+/* Scrollbar */
+body.theme-section9-pro ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+body.theme-section9-pro ::-webkit-scrollbar-track {
+  background: var(--s9-stone-bg);
+}
+
+body.theme-section9-pro ::-webkit-scrollbar-thumb {
+  background: var(--s9-border);
+  border-radius: 999px;
+}
+
+body.theme-section9-pro ::-webkit-scrollbar-thumb:hover {
+  background: var(--s9-slate);
+}
