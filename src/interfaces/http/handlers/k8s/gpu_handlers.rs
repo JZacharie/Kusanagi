@@ -48,9 +48,7 @@ pub async fn fetch_gpu_status(state: &AppState, force_refresh: bool) -> Result<V
         }
     }
 
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = crate::infrastructure::prometheus::prometheus_url();
 
     let client = &state.http_client;
 

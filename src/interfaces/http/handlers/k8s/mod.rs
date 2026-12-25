@@ -13,7 +13,8 @@ use serde_json::json;
 
 use super::RefreshQuery;
 use crate::domain::services::kubernetes_service;
-use crate::interfaces::http::response::{api_error, api_success};
+use crate::infrastructure::prometheus;
+use crate::interfaces::http::response::{api_error, api_result, api_success};
 use crate::state::AppState;
 
 /// Cluster overview endpoint
@@ -27,14 +28,12 @@ use crate::state::AppState;
     tag = "kubernetes"
 )]
 pub async fn cluster_overview(State(state): State<AppState>) -> Response {
-    match state
-        .kubernetes_repository
-        .get_cluster_overview(false)
-        .await
-    {
-        Ok(data) => api_success(json!(data)),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    api_result(
+        state
+            .kubernetes_repository
+            .get_cluster_overview(false)
+            .await,
+    )
 }
 
 /// Nodes status endpoint
@@ -48,10 +47,7 @@ pub async fn cluster_overview(State(state): State<AppState>) -> Response {
     tag = "kubernetes"
 )]
 pub async fn nodes_status(State(state): State<AppState>) -> Response {
-    match state.kubernetes_repository.get_nodes_status(false).await {
-        Ok(data) => api_success(json!(data)),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    api_result(state.kubernetes_repository.get_nodes_status(false).await)
 }
 
 /// Nodes debug/diagnostic endpoint
@@ -77,17 +73,8 @@ pub async fn nodes_debug(State(state): State<AppState>) -> Response {
         .is_ok();
 
     // Check prometheus connectivity
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
-    let prometheus_ok = state
-        .http_client
-        .get(format!("{}/-/healthy", prometheus_url))
-        .timeout(std::time::Duration::from_secs(2))
-        .send()
-        .await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false);
+    let prometheus_url = prometheus::prometheus_url();
+    let prometheus_ok = prometheus::is_healthy(&state.http_client, &prometheus_url).await;
 
     // Fetch raw metrics for debugging
     let metrics_debug = kubernetes_service::fetch_node_metrics(&state.http_client)
@@ -127,10 +114,7 @@ pub async fn nodes_debug(State(state): State<AppState>) -> Response {
     tag = "kubernetes"
 )]
 pub async fn pods_status(State(state): State<AppState>) -> Response {
-    match state.kubernetes_repository.get_pods_status(false).await {
-        Ok(data) => api_success(json!(data)),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    api_result(state.kubernetes_repository.get_pods_status(false).await)
 }
 
 /// Storage endpoint
@@ -144,10 +128,7 @@ pub async fn pods_status(State(state): State<AppState>) -> Response {
     tag = "kubernetes"
 )]
 pub async fn storage(State(state): State<AppState>) -> Response {
-    match state.kubernetes_repository.get_storage().await {
-        Ok(data) => api_success(json!(data)),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    api_result(state.kubernetes_repository.get_storage().await)
 }
 
 /// Storage analysis endpoint
@@ -161,10 +142,7 @@ pub async fn storage(State(state): State<AppState>) -> Response {
     tag = "kubernetes"
 )]
 pub async fn storage_analysis(State(state): State<AppState>) -> Response {
-    match kubernetes_service::get_storage_analysis(&state.http_client).await {
-        Ok(data) => api_success(json!(data)),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-    }
+    api_result(kubernetes_service::get_storage_analysis(&state.http_client).await)
 }
 
 /// Ingress endpoint
@@ -222,10 +200,7 @@ pub async fn argocd_status(
 
     let force_refresh = query.refresh.unwrap_or(false);
 
-    match get_argocd_status(&state.http_client, &state.argocd_cache, force_refresh).await {
-        Ok(status) => api_success(json!(status)),
-        Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
-    }
+    api_result(get_argocd_status(&state.http_client, &state.argocd_cache, force_refresh).await)
 }
 
 /// Pod logs endpoint

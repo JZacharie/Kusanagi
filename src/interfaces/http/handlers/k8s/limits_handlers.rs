@@ -1,7 +1,9 @@
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use serde_json::json;
+use std::time::Duration;
 
+use crate::infrastructure::prometheus;
 use crate::interfaces::http::response::{api_error, api_success};
 use crate::state::AppState;
 
@@ -24,9 +26,7 @@ pub async fn get_limits_handler(
         }
     }
 
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = prometheus::prometheus_url();
 
     let namespaces = match fetch_namespace_list(&state.http_client, &prometheus_url).await {
         Ok(ns) => ns,
@@ -40,110 +40,128 @@ pub async fn get_limits_handler(
 
     let mut applications = Vec::new();
 
+    const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+
     for ns in &namespaces {
-        let cpu_usage = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(rate(container_cpu_usage_seconds_total{{namespace="{}"}}[5m]))"#,
-                ns
+        let cpu_usage_q = format!(
+            r#"sum(rate(container_cpu_usage_seconds_total{{namespace="{}"}}[5m]))"#,
+            ns
+        );
+        let cpu_requests_q = format!(
+            r#"sum(kube_pod_container_resource_requests{{namespace="{}",resource="cpu"}})"#,
+            ns
+        );
+        let cpu_limits_q = format!(
+            r#"sum(kube_pod_container_resource_limits{{namespace="{}",resource="cpu"}})"#,
+            ns
+        );
+        let memory_usage_q = format!(r#"sum(container_memory_usage_bytes{{namespace="{}"}})"#, ns);
+        let memory_requests_q = format!(
+            r#"sum(kube_pod_container_resource_requests{{namespace="{}",resource="memory"}})"#,
+            ns
+        );
+        let memory_limits_q = format!(
+            r#"sum(kube_pod_container_resource_limits{{namespace="{}",resource="memory"}})"#,
+            ns
+        );
+        let gpu_usage_q = format!(
+            r#"sum(DCGM_FI_DEV_GPU_UTIL{{pod=~".*",namespace="{}"}} or on() 0)"#,
+            ns
+        );
+        let vpc_rx_q = format!(
+            r#"sum(rate(container_network_receive_bytes_total{{namespace="{}"}}[5m]))"#,
+            ns
+        );
+        let vpc_tx_q = format!(
+            r#"sum(rate(container_network_transmit_bytes_total{{namespace="{}"}}[5m]))"#,
+            ns
+        );
+        let pod_count_q = format!(r#"count(kube_pod_info{{namespace="{}"}})"#, ns);
+
+        let (
+            cpu_usage,
+            cpu_requests,
+            cpu_limits,
+            memory_usage,
+            memory_requests,
+            memory_limits,
+            gpu_usage,
+            vpc_rx,
+            vpc_tx,
+            pod_count,
+        ) = tokio::join!(
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &cpu_usage_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let cpu_requests = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(kube_pod_container_resource_requests{{namespace="{}",resource="cpu"}})"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &cpu_requests_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let cpu_limits = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(kube_pod_container_resource_limits{{namespace="{}",resource="cpu"}})"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &cpu_limits_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let memory_usage = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(r#"sum(container_memory_usage_bytes{{namespace="{}"}})"#, ns),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let memory_requests = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(kube_pod_container_resource_requests{{namespace="{}",resource="memory"}})"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &memory_usage_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let memory_limits = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(kube_pod_container_resource_limits{{namespace="{}",resource="memory"}})"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &memory_requests_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let gpu_usage = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(DCGM_FI_DEV_GPU_UTIL{{pod=~".*",namespace="{}"}} or on() 0)"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &memory_limits_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let vpc_rx = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(rate(container_network_receive_bytes_total{{namespace="{}"}}[5m]))"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &gpu_usage_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
-
-        let vpc_tx = query_prometheus_sum(
-            &state.http_client,
-            &prometheus_url,
-            &format!(
-                r#"sum(rate(container_network_transmit_bytes_total{{namespace="{}"}}[5m]))"#,
-                ns
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &vpc_rx_q,
+                QUERY_TIMEOUT
             ),
-        )
-        .await
-        .unwrap_or(0.0);
+            prometheus::query_sum(
+                &state.http_client,
+                &prometheus_url,
+                &vpc_tx_q,
+                QUERY_TIMEOUT
+            ),
+            prometheus::query_scalar(
+                &state.http_client,
+                &prometheus_url,
+                &pod_count_q,
+                QUERY_TIMEOUT
+            ),
+        );
 
-        let pod_count = query_prometheus_count(
-            &state.http_client,
-            &prometheus_url,
-            &format!(r#"count(kube_pod_info{{namespace="{}"}})"#, ns),
-        )
-        .await
-        .unwrap_or(0.0) as i64;
+        let cpu_usage = cpu_usage.unwrap_or(0.0);
+        let cpu_requests = cpu_requests.unwrap_or(0.0);
+        let cpu_limits = cpu_limits.unwrap_or(0.0);
+        let memory_usage = memory_usage.unwrap_or(0.0);
+        let memory_requests = memory_requests.unwrap_or(0.0);
+        let memory_limits = memory_limits.unwrap_or(0.0);
+        let gpu_usage = gpu_usage.unwrap_or(0.0);
+        let vpc_rx = vpc_rx.unwrap_or(0.0);
+        let vpc_tx = vpc_tx.unwrap_or(0.0);
+        let pod_count = pod_count.unwrap_or(0.0) as i64;
 
         applications.push(json!({
             "namespace": ns,
@@ -256,77 +274,4 @@ async fn fetch_namespace_list(
 
     namespaces.sort();
     Ok(namespaces)
-}
-
-async fn query_prometheus_sum(
-    client: &reqwest::Client,
-    prometheus_url: &str,
-    query: &str,
-) -> Option<f64> {
-    let url = format!("{}/api/v1/query", prometheus_url);
-
-    let response = client
-        .get(&url)
-        .query(&[("query", query)])
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-        .ok()?;
-
-    if !response.status().is_success() {
-        return None;
-    }
-
-    let body: serde_json::Value = response.json().await.ok()?;
-
-    let mut total = 0.0_f64;
-    if let Some(results) = body["data"]["result"].as_array() {
-        for result in results {
-            if let Some(value) = result["value"].as_array() {
-                if let Some(val_str) = value.get(1).and_then(|v| v.as_str()) {
-                    if let Ok(val) = val_str.parse::<f64>() {
-                        total += val;
-                    }
-                }
-            }
-        }
-    }
-
-    Some(total)
-}
-
-async fn query_prometheus_count(
-    client: &reqwest::Client,
-    prometheus_url: &str,
-    query: &str,
-) -> Option<f64> {
-    let url = format!("{}/api/v1/query", prometheus_url);
-
-    let response = client
-        .get(&url)
-        .query(&[("query", query)])
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-        .ok()?;
-
-    if !response.status().is_success() {
-        return None;
-    }
-
-    let body: serde_json::Value = response.json().await.ok()?;
-
-    if let Some(results) = body["data"]["result"].as_array() {
-        if let Some(result) = results.first() {
-            if let Some(value) = result["value"].as_array() {
-                if let Some(val_str) = value.get(1).and_then(|v| v.as_str()) {
-                    if let Ok(val) = val_str.parse::<f64>() {
-                        return Some(val);
-                    }
-                }
-            }
-        }
-    }
-
-    None
 }

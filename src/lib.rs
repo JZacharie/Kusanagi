@@ -13,7 +13,6 @@ pub mod advanced_cache;
 pub mod cache;
 pub mod config;
 pub mod error;
-pub mod event_bus;
 
 pub mod init;
 

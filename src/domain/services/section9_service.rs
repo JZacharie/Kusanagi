@@ -480,9 +480,7 @@ async fn collect_gpu_briefing(state: &AppState) -> GpuBriefing {
     }
 
     // 2. Fallback to live Prometheus DCGM / GPU-HOT query
-    let prometheus_url = std::env::var("PROMETHEUS_URL").unwrap_or_else(|_| {
-        "http://kube-prometheus-stack-prometheus.kube-prometheus-stack.svc:9090".to_string()
-    });
+    let prometheus_url = crate::infrastructure::prometheus::prometheus_url();
     let metrics_map = fetch_dcgm_metrics_by_node(&state.http_client, &prometheus_url).await;
     if metrics_map.is_empty() {
         return GpuBriefing::default();
