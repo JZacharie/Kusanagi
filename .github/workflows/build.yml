@@ -31,7 +31,7 @@ jobs:
   # ============================================================================
   changes:
     name: 🔍 Detect Changes
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     outputs:
       rust: ${{ steps.detect.outputs.rust }}
       deps: ${{ steps.detect.outputs.deps }}
@@ -83,7 +83,7 @@ jobs:
     name: 📦 Precompile Dependencies
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.docker == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -134,7 +134,7 @@ jobs:
     name: ⚡ Quick Validation
     needs: [changes, precompile-deps]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       RUSTFLAGS: "-C target-cpu=x86-64 -C link-arg=-fuse-ld=mold"
       CFLAGS: "-march=x86-64"
@@ -184,7 +184,7 @@ jobs:
   # ============================================================================
   security:
     name: 🔒 Security Audit
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -204,7 +204,7 @@ jobs:
   build-rust:
     needs: [changes, precompile-deps]
     if: needs.changes.outputs.docker == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -254,7 +254,7 @@ jobs:
   build-docker:
     needs: [changes, build-rust]
     if: needs.changes.outputs.docker == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
@@ -326,7 +326,7 @@ jobs:
   deploy:
     name: 🚢 Deploy to Cluster
     needs: [build-docker]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment:
       name: Dev
