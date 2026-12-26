@@ -896,7 +896,7 @@ body.theme-modern .gauge-value {
     font-size: 1.75rem;
     font-weight: 700;
     color: var(--text-primary);
-    font-family: 'Inter', -apple-system, sans-serif;
+    font-family: 'DM Sans', -apple-system, sans-serif;
 }
 
 /* Storage Bar - Modern */
