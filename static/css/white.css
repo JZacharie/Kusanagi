@@ -7,8 +7,8 @@ body.theme-white {
     --white-bg: #ffffff;
     --white-surface: #f8f9fa;
     --white-accent: #0066ff;
-    --white-text-primary: #1a1a1a;
-    --white-text-secondary: #666666;
+    --white-text-primary: #111827;
+    --white-text-secondary: #4b5563;
     --white-border: #e0e0e0;
     --white-shadow: rgba(0, 0, 0, 0.05);
 
@@ -98,20 +98,14 @@ body.theme-white #solar-24h-graph {
     border: 1px solid var(--white-border) !important;
 }
 
-/* Live Feed / Tables - One Line Adaptive Fix */
+/* Live Feed / Tables */
 body.theme-white .issues-table tr {
-    display: flex !important;
-    flex-wrap: wrap !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    padding: 10px 15px !important;
     background: #fff !important;
-    border-bottom: 1px solid #eee !important;
+    border-bottom: 1px solid #e5e7eb !important;
 }
 
 body.theme-white .issues-table td {
-    border: none !important;
-    padding: 5px 10px !important;
+    padding: 5px 8px !important;
 }
 
 body.theme-white .sidebar-logo-text {

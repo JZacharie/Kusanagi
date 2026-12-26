@@ -1,0 +1,626 @@
+/* ============================================================================
+   KUSANAGI — Unified Theme Readability, Contrast (WCAG AA) & Cockpit Density
+   Fixes light-mode dark-component bleed (White, Apple, Notebook) and ensures
+   consistent high-density operational layout across all 8 themes.
+   ============================================================================ */
+
+/* ----------------------------------------------------------------------------
+   1. Per-theme Semantic Tokens for Light Themes (White, Apple, Notebook)
+   ---------------------------------------------------------------------------- */
+
+body.theme-white {
+  --ui-bg: #ffffff;
+  --ui-surface: #ffffff;
+  --ui-soft: #f3f4f6;
+  --ui-hover: #e5e7eb;
+  --ui-border: #d1d5db;
+  --ui-border-strong: #9ca3af;
+  --ui-ink: #111827;
+  --ui-ink-muted: #4b5563;
+  --ui-accent: #0055cc;
+  --ui-accent-dark: #003d99;
+  --ui-accent-tint: #eff6ff;
+  --ui-accent-contrast: #ffffff;
+  --ui-green: #047857;
+  --ui-green-tint: #ecfdf5;
+  --ui-blue: #1d4ed8;
+  --ui-blue-tint: #eff6ff;
+  --ui-orange: #b45309;
+  --ui-orange-tint: #fffbeb;
+  --ui-red: #b91c1c;
+  --ui-red-tint: #fef2f2;
+  --ui-radius: 8px;
+  --ui-shadow: 0 1px 3px rgba(17, 24, 39, 0.08);
+}
+
+body.theme-apple {
+  --ui-bg: #f5f5f7;
+  --ui-surface: #ffffff;
+  --ui-soft: #f2f2f7;
+  --ui-hover: #e5e5ea;
+  --ui-border: #d2d2d7;
+  --ui-border-strong: #aeaeb2;
+  --ui-ink: #1d1d1f;
+  --ui-ink-muted: #515154;
+  --ui-accent: #0066cc;
+  --ui-accent-dark: #004999;
+  --ui-accent-tint: #eef5fc;
+  --ui-accent-contrast: #ffffff;
+  --ui-green: #147a4c;
+  --ui-green-tint: #eaf7f0;
+  --ui-blue: #0066cc;
+  --ui-blue-tint: #eef5fc;
+  --ui-orange: #a84d00;
+  --ui-orange-tint: #fff4e8;
+  --ui-red: #c0152a;
+  --ui-red-tint: #fdecef;
+  --ui-radius: 12px;
+  --ui-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+
+body.theme-notebook {
+  --ui-bg: #ffffff;
+  --ui-surface: #fffdf5;
+  --ui-soft: #fff9db;
+  --ui-hover: #fff3bf;
+  --ui-border: #1a1a1a;
+  --ui-border-strong: #000000;
+  --ui-ink: #111827;
+  --ui-ink-muted: #374151;
+  --ui-accent: #1d4ed8;
+  --ui-accent-dark: #1e40af;
+  --ui-accent-tint: #ffeb3b;
+  --ui-accent-contrast: #ffffff;
+  --ui-green: #047857;
+  --ui-green-tint: #d1fae5;
+  --ui-blue: #1d4ed8;
+  --ui-blue-tint: #dbeafe;
+  --ui-orange: #b45309;
+  --ui-orange-tint: #fef3c7;
+  --ui-red: #b91c1c;
+  --ui-red-tint: #fee2e2;
+  --ui-radius: 6px;
+  --ui-shadow: 4px 4px 0 #1a1a1a;
+}
+
+/* ----------------------------------------------------------------------------
+   2. Light Themes Full Contrast Coverage (White, Apple, Notebook)
+      (Section 9 Pro has its own dedicated stylesheet loaded after this file)
+   ---------------------------------------------------------------------------- */
+
+body:is(.theme-white, .theme-apple, .theme-notebook) {
+  background-color: var(--ui-bg);
+  color: var(--ui-ink);
+  --bg-main: var(--ui-bg);
+  --bg-surface: var(--ui-surface);
+  --bg-surface-elevated: var(--ui-soft);
+  --border-color: var(--ui-border);
+  --text-primary: var(--ui-ink);
+  --text-secondary: var(--ui-ink-muted);
+  --text-muted: var(--ui-ink-muted);
+  --neon-cyan: var(--ui-accent);
+  --neon-blue: var(--ui-blue);
+  --neon-green: var(--ui-green);
+  --neon-orange: var(--ui-orange);
+  --neon-pink: var(--ui-red);
+  --neon-purple: var(--ui-accent);
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) h1,
+body:is(.theme-white, .theme-apple, .theme-notebook) h2,
+body:is(.theme-white, .theme-apple, .theme-notebook) h3,
+body:is(.theme-white, .theme-apple, .theme-notebook) .header-title,
+body:is(.theme-white, .theme-apple, .theme-notebook) .section-title,
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-title,
+body:is(.theme-white, .theme-apple, .theme-notebook) .modal-title {
+  color: var(--ui-ink) !important;
+  text-shadow: none !important;
+  -webkit-text-fill-color: var(--ui-ink) !important;
+  background: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) a {
+  color: var(--ui-accent);
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .header-toggle {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
+  box-shadow: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .header-toggle span {
+  background: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .content-header,
+body:is(.theme-white, .theme-apple, .theme-notebook) .main-header {
+  background: var(--ui-surface) !important;
+  border-bottom: 1px solid var(--ui-border) !important;
+  box-shadow: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .status-bar,
+body:is(.theme-white, .theme-apple, .theme-notebook) .system-status-bar {
+  background: var(--ui-soft) !important;
+  color: var(--ui-ink) !important;
+  border-bottom: 1px solid var(--ui-border) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .links-bar,
+body:is(.theme-white, .theme-apple, .theme-notebook) .quick-links-bar {
+  background: var(--ui-surface) !important;
+  border-bottom: 1px solid var(--ui-border) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .service-link,
+body:is(.theme-white, .theme-apple, .theme-notebook) .ext-link,
+body:is(.theme-white, .theme-apple, .theme-notebook) .quick-link {
+  background: var(--ui-surface) !important;
+  color: var(--ui-ink) !important;
+  border: 1px solid var(--ui-border) !important;
+  box-shadow: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .theme-menu,
+body:is(.theme-white, .theme-apple, .theme-notebook) .export-menu,
+body:is(.theme-white, .theme-apple, .theme-notebook) .modal-content,
+body:is(.theme-white, .theme-apple, .theme-notebook) .ha-modal-content,
+body:is(.theme-white, .theme-apple, .theme-notebook) .notification,
+body:is(.theme-white, .theme-apple, .theme-notebook) .toast {
+  background: var(--ui-surface) !important;
+  color: var(--ui-ink) !important;
+  border: 1px solid var(--ui-border) !important;
+  box-shadow: var(--ui-shadow) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .theme-option {
+  color: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .theme-option:hover {
+  background: var(--ui-soft) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .theme-option.active {
+  background: var(--ui-accent-tint) !important;
+  color: var(--ui-accent-dark) !important;
+  font-weight: 600 !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) input,
+body:is(.theme-white, .theme-apple, .theme-notebook) select,
+body:is(.theme-white, .theme-apple, .theme-notebook) textarea,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-search-input {
+  background: var(--ui-surface) !important;
+  color: var(--ui-ink) !important;
+  border: 1px solid var(--ui-border) !important;
+  box-shadow: none !important;
+}
+
+/* Overview Dashboard — Light Themes */
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-dashboard {
+  color: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-dashboard .panel,
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-card,
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-header,
+body:is(.theme-white, .theme-apple, .theme-notebook) .weather-card,
+body:is(.theme-white, .theme-apple, .theme-notebook) .release-card {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  border-radius: var(--ui-radius) !important;
+  color: var(--ui-ink) !important;
+  box-shadow: var(--ui-shadow) !important;
+  backdrop-filter: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-header-actions,
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-meta,
+body:is(.theme-white, .theme-apple, .theme-notebook) .cost-label,
+body:is(.theme-white, .theme-apple, .theme-notebook) .cost-estimate-basis,
+body:is(.theme-white, .theme-apple, .theme-notebook) .weather-stat-label,
+body:is(.theme-white, .theme-apple, .theme-notebook) .legend-item,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-health-header,
+body:is(.theme-white, .theme-apple, .theme-notebook) .security-score-gauge span:first-child,
+body:is(.theme-white, .theme-apple, .theme-notebook) .security-detail-row span:first-child,
+body:is(.theme-white, .theme-apple, .theme-notebook) .formula-note,
+body:is(.theme-white, .theme-apple, .theme-notebook) .kpi-label,
+body:is(.theme-white, .theme-apple, .theme-notebook) .kpi-subtext,
+body:is(.theme-white, .theme-apple, .theme-notebook) .map-legend,
+body:is(.theme-white, .theme-apple, .theme-notebook) .release-info p,
+body:is(.theme-white, .theme-apple, .theme-notebook) .loading-placeholder,
+body:is(.theme-white, .theme-apple, .theme-notebook) .no-data {
+  color: var(--ui-ink-muted) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-cluster-select,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-health-summary,
+body:is(.theme-white, .theme-apple, .theme-notebook) .resource-gauge-block,
+body:is(.theme-white, .theme-apple, .theme-notebook) .security-detail-row,
+body:is(.theme-white, .theme-apple, .theme-notebook) .security-formula,
+body:is(.theme-white, .theme-apple, .theme-notebook) .pipeline-repo-line,
+body:is(.theme-white, .theme-apple, .theme-notebook) .timeframe-toggle,
+body:is(.theme-white, .theme-apple, .theme-notebook) .forecast-day {
+  background: var(--ui-soft) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-refresh-btn {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-accent) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .zone-title {
+  color: var(--ui-ink) !important;
+  border: 1px solid var(--ui-border) !important;
+  background: var(--ui-soft) !important;
+  border-radius: var(--ui-radius) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .zone-title.zone-title-alert {
+  border-color: var(--ui-red) !important;
+  background: var(--ui-red-tint) !important;
+  color: var(--ui-red) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .overview-card h3 {
+  border-bottom: 1px solid var(--ui-border) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-health-item,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-health-item .argocd-val,
+body:is(.theme-white, .theme-apple, .theme-notebook) .weather-stat-link,
+body:is(.theme-white, .theme-apple, .theme-notebook) .weather-stat-value,
+body:is(.theme-white, .theme-apple, .theme-notebook) .resource-gauge-block .resource-title,
+body:is(.theme-white, .theme-apple, .theme-notebook) .legend-item span[id^="overview-"],
+body:is(.theme-white, .theme-apple, .theme-notebook) .cost-value,
+body:is(.theme-white, .theme-apple, .theme-notebook) .security-score-value,
+body:is(.theme-white, .theme-apple, .theme-notebook) .security-detail-row span:last-child,
+body:is(.theme-white, .theme-apple, .theme-notebook) .formula-title,
+body:is(.theme-white, .theme-apple, .theme-notebook) .pipeline-repo-name,
+body:is(.theme-white, .theme-apple, .theme-notebook) .failed-job-full-item {
+  color: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-health-item:hover {
+  background: var(--ui-hover) !important;
+  color: var(--ui-accent-dark) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .status-sunny,
+body:is(.theme-white, .theme-apple, .theme-notebook) .health-warning {
+  color: var(--ui-orange) !important;
+  text-shadow: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .status-operational,
+body:is(.theme-white, .theme-apple, .theme-notebook) .status-uptime,
+body:is(.theme-white, .theme-apple, .theme-notebook) .health-good,
+body:is(.theme-white, .theme-apple, .theme-notebook) .status-good,
+body:is(.theme-white, .theme-apple, .theme-notebook) .status-success {
+  color: var(--ui-green) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .health-critical,
+body:is(.theme-white, .theme-apple, .theme-notebook) .failed-job-full-item .job-name {
+  color: var(--ui-red) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .toggle-btn {
+  color: var(--ui-ink-muted) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .toggle-btn.active,
+body:is(.theme-white, .theme-apple, .theme-notebook) .filter-btn.active,
+body:is(.theme-white, .theme-apple, .theme-notebook) .sort-btn.active,
+body:is(.theme-white, .theme-apple, .theme-notebook) .btn-action {
+  background: var(--ui-accent) !important;
+  border-color: var(--ui-accent) !important;
+  color: var(--ui-accent-contrast) !important;
+  box-shadow: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .pipeline-mini-icon,
+body:is(.theme-white, .theme-apple, .theme-notebook) .failed-job-full-item {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+}
+
+/* ArgoCD, Applications 360° & Home Assistant — Light Themes */
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-controls-bar,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-card,
+body:is(.theme-white, .theme-apple, .theme-notebook) .applications-container .stat-card,
+body:is(.theme-white, .theme-apple, .theme-notebook) .sensor-card,
+body:is(.theme-white, .theme-apple, .theme-notebook) .sensor-card-mini {
+  background: var(--ui-surface) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
+  box-shadow: var(--ui-shadow) !important;
+  backdrop-filter: none !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-card-icon,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-resources,
+body:is(.theme-white, .theme-apple, .theme-notebook) .filter-btn,
+body:is(.theme-white, .theme-apple, .theme-notebook) .sort-btn,
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-action-btn {
+  background: var(--ui-soft) !important;
+  border: 1px solid var(--ui-border) !important;
+  color: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-card-title,
+body:is(.theme-white, .theme-apple, .theme-notebook) .legend-val,
+body:is(.theme-white, .theme-apple, .theme-notebook) .app-name {
+  color: var(--ui-ink) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-card-ns,
+body:is(.theme-white, .theme-apple, .theme-notebook) .argocd-card-desc,
+body:is(.theme-white, .theme-apple, .theme-notebook) .mini-gauge-label,
+body:is(.theme-white, .theme-apple, .theme-notebook) .legend-row,
+body:is(.theme-white, .theme-apple, .theme-notebook) .legend-label,
+body:is(.theme-white, .theme-apple, .theme-notebook) .applications-container .subtitle,
+body:is(.theme-white, .theme-apple, .theme-notebook) .applications-container .stat-card .label,
+body:is(.theme-white, .theme-apple, .theme-notebook) .app-card-right {
+  color: var(--ui-ink-muted) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-status-badge.healthy,
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-status-badge.synced {
+  background: var(--ui-green-tint) !important;
+  color: var(--ui-green) !important;
+  border-color: var(--ui-green) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-status-badge.progressing {
+  background: var(--ui-blue-tint) !important;
+  color: var(--ui-blue) !important;
+  border-color: var(--ui-blue) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-status-badge.degraded {
+  background: var(--ui-red-tint) !important;
+  color: var(--ui-red) !important;
+  border-color: var(--ui-red) !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook) .card-status-badge.outofsync {
+  background: var(--ui-orange-tint) !important;
+  color: var(--ui-orange) !important;
+  border-color: var(--ui-orange) !important;
+}
+
+/* Notebook bold-border signature on key surfaces */
+body.theme-notebook .overview-dashboard .panel,
+body.theme-notebook .overview-header,
+body.theme-notebook .argocd-card,
+body.theme-notebook .applications-container .stat-card {
+  border: 2px solid #1a1a1a !important;
+  box-shadow: 4px 4px 0 #1a1a1a !important;
+}
+
+/* ----------------------------------------------------------------------------
+   3. Dark Themes Polish (Modern 2026, Fundy, Loot-Drop, Cyberpunk)
+   ---------------------------------------------------------------------------- */
+
+body:is(.theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) {
+  --text-muted: #94a3b8;
+}
+
+body:is(.theme-modern, .theme-fundy, .theme-loot-drop) .theme-menu {
+  background: #0f172a !important;
+  border: 1px solid rgba(148, 163, 184, 0.25) !important;
+  color: #f8fafc !important;
+}
+
+body:is(.theme-modern, .theme-fundy, .theme-loot-drop) .theme-option {
+  color: #e2e8f0 !important;
+}
+
+body:is(.theme-modern, .theme-fundy, .theme-loot-drop) .theme-option:hover {
+  background: rgba(148, 163, 184, 0.14) !important;
+}
+
+body:is(.theme-modern, .theme-fundy, .theme-loot-drop) .content-header {
+  background: rgba(12, 17, 29, 0.92) !important;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18) !important;
+}
+
+body.theme-fundy .header-title {
+  background: none !important;
+  -webkit-text-fill-color: #ffffff !important;
+  color: #ffffff !important;
+}
+
+body.theme-fundy .overview-dashboard .panel,
+body.theme-fundy .overview-header,
+body.theme-fundy .argocd-card {
+  background: #0c0f14 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+body.theme-loot-drop .overview-dashboard .panel,
+body.theme-loot-drop .overview-header {
+  background: rgba(15, 18, 28, 0.88) !important;
+  border: 1px solid rgba(0, 242, 255, 0.22) !important;
+}
+
+/* ----------------------------------------------------------------------------
+   4. Unified High-Density Cockpit Spacing Across All Themes (>= 11px floor)
+   ---------------------------------------------------------------------------- */
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) {
+  --sidebar-width: 214px;
+  --header-height: 46px;
+  font-size: 13px;
+  line-height: 1.38;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .sidebar-header {
+  min-height: 46px !important;
+  padding: 0.4rem 0.75rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .nav-section {
+  margin-bottom: 0.45rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .nav-section-title {
+  font-size: 11px !important;
+  padding: 2px 8px !important;
+  margin-bottom: 2px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .nav-link {
+  padding: 4px 8px !important;
+  margin: 1px 6px !important;
+  font-size: 12.5px !important;
+  line-height: 1.3 !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .nav-badge {
+  font-size: 11px !important;
+  padding: 0 5px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .content-header {
+  min-height: 46px !important;
+  height: 46px !important;
+  padding: 0 12px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .header-title {
+  font-size: 15px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .header-toggle {
+  width: 30px !important;
+  height: 30px !important;
+  gap: 4px !important;
+  margin-right: 0.6rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .status-bar,
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .system-status-bar {
+  padding: 3px 12px !important;
+  font-size: 11px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .links-bar,
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .quick-links-bar {
+  padding: 4px 12px !important;
+  gap: 6px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .service-link {
+  padding: 2px 8px !important;
+  font-size: 11.5px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .cyber-btn {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .mode-toggle-btn {
+  width: 30px !important;
+  height: 30px !important;
+  font-size: 13px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .content-body {
+  padding: 10px 14px 24px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-dashboard {
+  gap: 0.7rem !important;
+  padding: 0.25rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-dashboard .panel {
+  padding: 0.7rem 0.9rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-header {
+  padding: 0.45rem 0.85rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-title {
+  font-size: 1rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-main-status {
+  font-size: 0.92rem !important;
+  padding: 0.5rem 0.9rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .zone-title {
+  margin: 0.5rem 0 0.25rem 0 !important;
+  padding: 0.35rem 0.75rem !important;
+  font-size: 0.78rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-grid {
+  gap: 0.75rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .overview-card h3 {
+  font-size: 0.88rem !important;
+  margin: 0 0 0.55rem 0 !important;
+  padding-bottom: 0.3rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .gauge-container {
+  width: 112px !important;
+  height: 112px !important;
+  margin-bottom: 0.6rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) #overview-weather-img {
+  width: 54px !important;
+  height: 54px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .weather-title {
+  font-size: 1.05rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .legend-item,
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .cost-label,
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .security-formula {
+  font-size: 11.5px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .cost-value {
+  font-size: 1.2rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .cost-chart-container {
+  height: 135px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .namespace-chart-container {
+  height: 360px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .security-score-value {
+  font-size: 2rem !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) table th,
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .issues-table th {
+  padding: 6px 8px !important;
+  font-size: 11px !important;
+}
+
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) table td,
+body:is(.theme-white, .theme-apple, .theme-notebook, .theme-modern, .theme-fundy, .theme-loot-drop, .theme-cyberpunk) .issues-table td {
+  padding: 5px 8px !important;
+  font-size: 12.5px !important;
+}

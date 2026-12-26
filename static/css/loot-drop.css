@@ -15,8 +15,8 @@
     --ld-neon-gradient: linear-gradient(90deg, #00f2ff 0%, #ff00ff 100%);
 
     --ld-text-main: #ffffff;
-    --ld-text-dim: #a0a0a0;
-    --ld-text-muted: #606060;
+    --ld-text-dim: #cbd5e1;
+    --ld-text-muted: #9ca3af;
 
     --ld-border: 1px solid rgba(0, 242, 255, 0.2);
     --ld-border-bright: 1px solid rgba(0, 242, 255, 0.5);
@@ -206,7 +206,7 @@ body.theme-loot-drop .news-card-tag {
     background: rgba(0, 242, 255, 0.1);
     border: 1px solid rgba(0, 242, 255, 0.3);
     color: var(--ld-neon-cyan);
-    font-size: 0.6rem;
+    font-size: 11px;
     border-radius: 0;
 }
 
