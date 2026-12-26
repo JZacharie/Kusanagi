@@ -399,6 +399,7 @@ const OverviewDashboard = {
         }
 
         const safeCapacity = capacity > 0 ? capacity : 1; // Prevent division by zero
+        const palette = this.getChartThemeColors();
 
         // Calculate remaining capacities for each ring
         const remainingUsage = Math.max(0, safeCapacity - usage);
@@ -413,7 +414,7 @@ const OverviewDashboard = {
                     {
                         // Inner ring: Limits
                         data: [0, 0, limits, remainingLimits],
-                        backgroundColor: ['transparent', 'transparent', '#319795', '#2d3748'],
+                        backgroundColor: ['transparent', 'transparent', '#319795', palette.track],
                         borderWidth: 0,
                         circumference: 360,
                         weight: 1
@@ -421,7 +422,7 @@ const OverviewDashboard = {
                     {
                         // Middle ring: Requests
                         data: [0, requests, 0, remainingRequests],
-                        backgroundColor: ['transparent', '#48bb78', 'transparent', '#2d3748'],
+                        backgroundColor: ['transparent', '#48bb78', 'transparent', palette.track],
                         borderWidth: 0,
                         circumference: 360,
                         weight: 1
@@ -429,7 +430,7 @@ const OverviewDashboard = {
                     {
                         // Outer ring: Usage
                         data: [usage, 0, 0, remainingUsage],
-                        backgroundColor: ['#d53f8c', 'transparent', 'transparent', '#2d3748'],
+                        backgroundColor: ['#d53f8c', 'transparent', 'transparent', palette.track],
                         borderWidth: 0,
                         circumference: 360,
                         weight: 1
@@ -571,6 +572,13 @@ const OverviewDashboard = {
         return `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
     },
 
+    getChartThemeColors() {
+        const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+        return isLight
+            ? { text: '#26221F', muted: '#524A43', grid: '#D3C8BA', track: '#E8E0D5' }
+            : { text: '#e2e8f0', muted: '#a0aec0', grid: '#2a3548', track: '#2d3748' };
+    },
+
     renderPieChart(canvasId, config) {
         if (typeof Chart === 'undefined') {
             console.warn('Chart.js not loaded. Skipping pie chart.');
@@ -583,6 +591,8 @@ const OverviewDashboard = {
         if (this.charts[canvasId]) {
             this.charts[canvasId].destroy();
         }
+
+        const palette = this.getChartThemeColors();
 
         this.charts[canvasId] = new Chart(ctx, {
             type: 'pie',
@@ -600,7 +610,7 @@ const OverviewDashboard = {
                 plugins: {
                     legend: {
                         position: 'right',
-                        labels: { color: '#e2e8f0', font: { size: 11 } }
+                        labels: { color: palette.text, font: { size: 11 } }
                     }
                 }
             }
@@ -619,6 +629,8 @@ const OverviewDashboard = {
         if (this.charts[canvasId]) {
             this.charts[canvasId].destroy();
         }
+
+        const palette = this.getChartThemeColors();
 
         this.charts[canvasId] = new Chart(ctx, {
             type: 'bar',
@@ -646,12 +658,12 @@ const OverviewDashboard = {
                 },
                 scales: {
                     x: {
-                        grid: { color: '#2a3548' },
-                        ticks: { color: '#a0aec0' }
+                        grid: { color: palette.grid },
+                        ticks: { color: palette.muted }
                     },
                     y: {
                         grid: { display: false },
-                        ticks: { color: '#e2e8f0' }
+                        ticks: { color: palette.text }
                     }
                 }
             }
@@ -919,11 +931,11 @@ const OverviewDashboard = {
             }
 
             return `
-                <div class="pipeline-repo-line" style="display: flex; flex-direction: column; background: #151b28; padding: 0.8rem; border-radius: 6px; border: 1px solid #2a3548; margin-bottom: 0.8rem;">
+                <div class="pipeline-repo-line" style="display: flex; flex-direction: column; margin-bottom: 0.8rem;">
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
                         <div class="pipeline-repo-name" style="font-weight: bold; font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem;">
                             <span>📂 ${repoName}</span>
-                            <a href="${stats.prs_url}" target="_blank" style="font-size: 0.75rem; font-weight: normal; color: #4299e1; text-decoration: none; background: rgba(66, 153, 225, 0.1); padding: 2px 6px; border-radius: 10px; border: 1px solid rgba(66, 153, 225, 0.2);">
+                            <a href="${stats.prs_url}" target="_blank" style="font-size: 0.75rem; font-weight: normal; color: var(--neon-blue, #4299e1); text-decoration: none; background: rgba(66, 153, 225, 0.12); padding: 2px 6px; border-radius: 10px; border: 1px solid rgba(66, 153, 225, 0.25);">
                                 🔄 ${stats.open_prs} Open PRs
                             </a>
                         </div>
@@ -947,3 +959,30 @@ const OverviewDashboard = {
 };
 
 window.OverviewDashboard = OverviewDashboard;
+
+if (typeof window !== 'undefined') {
+    window.addEventListener('kusanagi:theme-changed', () => {
+        const palette = OverviewDashboard.getChartThemeColors();
+        Object.values(OverviewDashboard.charts || {}).forEach((chart) => {
+            if (!chart) return;
+            if (chart.config.type === 'doughnut' && Array.isArray(chart.data?.datasets)) {
+                chart.data.datasets.forEach((ds) => {
+                    if (Array.isArray(ds.backgroundColor) && ds.backgroundColor.length >= 4) {
+                        ds.backgroundColor[3] = palette.track;
+                    }
+                });
+            }
+            if (chart.options?.plugins?.legend?.labels) {
+                chart.options.plugins.legend.labels.color = palette.text;
+            }
+            if (chart.options?.scales?.x) {
+                if (chart.options.scales.x.grid) chart.options.scales.x.grid.color = palette.grid;
+                if (chart.options.scales.x.ticks) chart.options.scales.x.ticks.color = palette.muted;
+            }
+            if (chart.options?.scales?.y?.ticks) {
+                chart.options.scales.y.ticks.color = palette.text;
+            }
+            chart.update('none');
+        });
+    });
+}

@@ -70,8 +70,8 @@ body.theme-section9-pro {
   background-color: var(--s9-stone-bg);
   color: var(--s9-ink);
   font-family: var(--s9-font-sans);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.38;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -612,4 +612,926 @@ body.theme-section9-pro ::-webkit-scrollbar-thumb {
 
 body.theme-section9-pro ::-webkit-scrollbar-thumb:hover {
   background: var(--s9-slate);
+}
+
+/* ============================================================================
+   SIDEBAR HAMBURGER TOGGLE & HEADER CONTROLS
+   ============================================================================ */
+
+body.theme-section9-pro .header-toggle {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+  box-shadow: var(--s9-shadow-sm) !important;
+}
+
+body.theme-section9-pro .header-toggle:hover {
+  background: var(--s9-stone-soft) !important;
+  border-color: var(--s9-terracotta) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .header-toggle span {
+  background: var(--s9-ink) !important;
+}
+
+/* ============================================================================
+   OVERVIEW DASHBOARD (overview.css overrides — WCAG AA light contrast)
+   ============================================================================ */
+
+body.theme-section9-pro .overview-dashboard {
+  color: var(--s9-ink) !important;
+  font-family: var(--s9-font-sans) !important;
+}
+
+body.theme-section9-pro .overview-header {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-lg) !important;
+  box-shadow: var(--s9-shadow-sm) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .overview-title {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .overview-header-actions,
+body.theme-section9-pro .overview-meta {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .overview-cluster-select {
+  background: var(--s9-stone-soft) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+  border-radius: var(--s9-radius-sm) !important;
+}
+
+body.theme-section9-pro .overview-refresh-btn {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .overview-refresh-btn:hover {
+  background: var(--s9-terracotta-tint) !important;
+  border-color: var(--s9-terracotta) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .overview-main-status {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .status-sunny {
+  color: var(--s9-orange) !important;
+  text-shadow: none !important;
+}
+
+body.theme-section9-pro .status-operational,
+body.theme-section9-pro .status-uptime,
+body.theme-section9-pro .health-good,
+body.theme-section9-pro .status-good,
+body.theme-section9-pro .status-success {
+  color: var(--s9-green) !important;
+}
+
+body.theme-section9-pro .health-warning {
+  color: var(--s9-orange) !important;
+}
+
+body.theme-section9-pro .health-critical {
+  color: var(--s9-red) !important;
+}
+
+body.theme-section9-pro .zone-title {
+  color: var(--s9-ink) !important;
+  border: 1px solid var(--s9-border) !important;
+  background: var(--s9-stone-soft) !important;
+  border-radius: var(--s9-radius-sm) !important;
+}
+
+body.theme-section9-pro .zone-title:hover {
+  background: var(--s9-terracotta-tint) !important;
+  border-color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .zone-title.zone-title-alert {
+  border: 1px solid var(--s9-red) !important;
+  background: var(--s9-red-tint) !important;
+  color: var(--s9-red) !important;
+}
+
+body.theme-section9-pro .overview-card h3 {
+  color: var(--s9-ink) !important;
+  border-bottom: 1px solid var(--s9-border) !important;
+}
+
+/* Applications Health (ArgoCD summary inside Overview) */
+body.theme-section9-pro .argocd-health-summary {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-md) !important;
+}
+
+body.theme-section9-pro .argocd-health-header {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .argocd-health-item {
+  color: var(--s9-ink) !important;
+  font-weight: 500;
+}
+
+body.theme-section9-pro .argocd-health-item:hover {
+  background: var(--s9-stone-soft) !important;
+  color: var(--s9-terracotta-dark) !important;
+}
+
+body.theme-section9-pro .argocd-health-item .argocd-val {
+  color: var(--s9-ink) !important;
+  font-family: var(--s9-font-mono);
+}
+
+body.theme-section9-pro .degraded-apps-list {
+  border-top-color: var(--s9-border) !important;
+}
+
+body.theme-section9-pro .degraded-app-entry {
+  background: var(--s9-red-tint) !important;
+  border-color: var(--s9-red) !important;
+  color: var(--s9-red) !important;
+}
+
+/* Cluster Weather & Resource Gauges */
+body.theme-section9-pro .weather-card {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  backdrop-filter: none !important;
+}
+
+body.theme-section9-pro .weather-card:hover {
+  border-color: var(--s9-slate) !important;
+  box-shadow: var(--s9-shadow-md) !important;
+  transform: none !important;
+}
+
+body.theme-section9-pro .weather-stat-link {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .weather-stat-link:hover {
+  color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .weather-stat-label {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .weather-stat-value {
+  color: var(--s9-ink);
+  font-weight: 600;
+}
+
+body.theme-section9-pro .resource-gauge-block {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+  border-radius: var(--s9-radius-md) !important;
+}
+
+body.theme-section9-pro .resource-gauge-block .resource-title {
+  color: var(--s9-ink) !important;
+  font-weight: 700 !important;
+}
+
+body.theme-section9-pro .legend-item {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .legend-item span[id^="overview-"] {
+  color: var(--s9-ink) !important;
+  font-weight: 600;
+  font-family: var(--s9-font-mono);
+}
+
+/* FinOps Cost Analysis & Namespace Timeframe */
+body.theme-section9-pro .cost-estimate-basis,
+body.theme-section9-pro .cost-label {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .cost-value {
+  color: var(--s9-ink) !important;
+  font-family: var(--s9-font-display);
+}
+
+body.theme-section9-pro .timeframe-toggle {
+  background: var(--s9-stone-soft) !important;
+  border: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .toggle-btn {
+  color: var(--s9-ink-muted) !important;
+  font-weight: 600;
+}
+
+body.theme-section9-pro .toggle-btn:hover {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .toggle-btn.active {
+  background: var(--s9-terracotta) !important;
+  color: var(--s9-surface) !important;
+  box-shadow: none !important;
+}
+
+/* Cyber Security Score & Pipelines */
+body.theme-section9-pro .security-score-gauge span:first-child {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .security-score-value {
+  color: var(--s9-ink);
+}
+
+body.theme-section9-pro .security-detail-row {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .security-detail-row span:first-child {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .security-detail-row span:last-child {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .security-formula {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .formula-title {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .formula-note {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .pipeline-repo-line {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .pipeline-repo-name {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .pipeline-mini-icon {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .failed-job-full-item {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .failed-job-full-item .job-name {
+  color: var(--s9-red) !important;
+}
+
+body.theme-section9-pro .failed-job-full-item .job-ns {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .overview-alert-card {
+  background: var(--s9-red-tint) !important;
+  border-color: var(--s9-red) !important;
+  border-left: 4px solid var(--s9-red) !important;
+}
+
+body.theme-section9-pro .overview-alert-card h3 {
+  color: var(--s9-red) !important;
+  border-bottom-color: rgba(143, 34, 35, 0.25) !important;
+}
+
+/* Business KPI, BI & Release Ops */
+body.theme-section9-pro .kpi-card::after {
+  background: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .kpi-label,
+body.theme-section9-pro .kpi-subtext,
+body.theme-section9-pro .map-legend {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .kpi-value {
+  color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .bi-card-header {
+  border-bottom-color: var(--s9-border) !important;
+}
+
+body.theme-section9-pro .bi-data-table th {
+  color: var(--s9-ink-muted) !important;
+  border-bottom-color: var(--s9-border) !important;
+}
+
+body.theme-section9-pro .bi-data-table td {
+  color: var(--s9-ink) !important;
+  border-bottom-color: var(--s9-stone-soft) !important;
+}
+
+body.theme-section9-pro .bi-data-table .finance-value {
+  color: var(--s9-orange) !important;
+}
+
+body.theme-section9-pro .release-card {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .release-info h3 {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .release-info p {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .btn-action {
+  background: var(--s9-terracotta) !important;
+  color: var(--s9-surface) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .btn-action:hover:not(:disabled) {
+  background: var(--s9-terracotta-dark) !important;
+  box-shadow: var(--s9-shadow-sm) !important;
+}
+
+/* ============================================================================
+   ARGOCD VIEW (argocd.css overrides)
+   ============================================================================ */
+
+body.theme-section9-pro .argocd-controls-bar {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  backdrop-filter: none !important;
+}
+
+body.theme-section9-pro .argocd-search-input {
+  background: var(--s9-surface) !important;
+  color: var(--s9-ink) !important;
+  border: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .filter-btn,
+body.theme-section9-pro .sort-btn {
+  background: var(--s9-stone-soft) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .filter-btn:hover,
+body.theme-section9-pro .sort-btn:hover {
+  background: var(--s9-terracotta-tint) !important;
+  border-color: var(--s9-terracotta) !important;
+  color: var(--s9-terracotta-dark) !important;
+}
+
+body.theme-section9-pro .filter-btn.active,
+body.theme-section9-pro .sort-btn.active {
+  background: var(--s9-terracotta) !important;
+  border-color: var(--s9-terracotta) !important;
+  color: var(--s9-surface) !important;
+  box-shadow: none !important;
+}
+
+body.theme-section9-pro .argocd-card {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  box-shadow: var(--s9-shadow-sm) !important;
+  backdrop-filter: none !important;
+}
+
+body.theme-section9-pro .argocd-card.healthy { border-left: 4px solid var(--s9-green) !important; }
+body.theme-section9-pro .argocd-card.progressing { border-left: 4px solid var(--s9-blue) !important; }
+body.theme-section9-pro .argocd-card.degraded,
+body.theme-section9-pro .argocd-card.missing { border-left: 4px solid var(--s9-red) !important; }
+body.theme-section9-pro .argocd-card.suspended { border-left: 4px solid var(--s9-orange) !important; }
+
+body.theme-section9-pro .argocd-card-icon {
+  background: var(--s9-stone-soft) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-terracotta) !important;
+}
+
+body.theme-section9-pro .argocd-card-title {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .argocd-card-ns,
+body.theme-section9-pro .argocd-card-desc,
+body.theme-section9-pro .mini-gauge-label,
+body.theme-section9-pro .legend-row,
+body.theme-section9-pro .legend-label {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .legend-val {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .argocd-resources {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .card-status-badge.healthy,
+body.theme-section9-pro .card-status-badge.synced {
+  background: var(--s9-green-tint) !important;
+  color: var(--s9-green) !important;
+  border-color: var(--s9-green) !important;
+}
+
+body.theme-section9-pro .card-status-badge.progressing {
+  background: var(--s9-blue-tint) !important;
+  color: var(--s9-blue) !important;
+  border-color: var(--s9-blue) !important;
+}
+
+body.theme-section9-pro .card-status-badge.degraded {
+  background: var(--s9-red-tint) !important;
+  color: var(--s9-red) !important;
+  border-color: var(--s9-red) !important;
+}
+
+body.theme-section9-pro .card-status-badge.outofsync {
+  background: var(--s9-orange-tint) !important;
+  color: var(--s9-orange) !important;
+  border-color: var(--s9-orange) !important;
+}
+
+body.theme-section9-pro .argocd-card-actions {
+  border-top: 1px solid var(--s9-border) !important;
+}
+
+body.theme-section9-pro .card-action-btn {
+  background: var(--s9-stone-soft) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .card-action-btn:hover {
+  background: var(--s9-terracotta-tint) !important;
+  border-color: var(--s9-terracotta) !important;
+  color: var(--s9-terracotta-dark) !important;
+}
+
+/* ============================================================================
+   APPLICATIONS 360°, HOME ASSISTANT, WEATHER & MISC PARTIALS
+   ============================================================================ */
+
+body.theme-section9-pro .applications-container h2 {
+  color: var(--s9-ink) !important;
+  font-family: var(--s9-font-display) !important;
+}
+
+body.theme-section9-pro .applications-container .subtitle {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .applications-container .stat-card {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  box-shadow: var(--s9-shadow-sm) !important;
+}
+
+body.theme-section9-pro .applications-container .stat-card .label {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .app-name {
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .app-card-right {
+  color: var(--s9-ink-muted) !important;
+}
+
+body.theme-section9-pro .sensor-card,
+body.theme-section9-pro .sensor-card-mini {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .ha-category-title {
+  color: var(--s9-terracotta) !important;
+  border-bottom-color: var(--s9-border) !important;
+}
+
+body.theme-section9-pro .ha-modal-content {
+  background: var(--s9-surface) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+  box-shadow: var(--s9-shadow-lg) !important;
+}
+
+body.theme-section9-pro .ha-attr-table tr {
+  border-bottom-color: var(--s9-stone-soft) !important;
+}
+
+body.theme-section9-pro .forecast-day {
+  background: var(--s9-stone-bg) !important;
+  border: 1px solid var(--s9-border) !important;
+  color: var(--s9-ink) !important;
+}
+
+body.theme-section9-pro .forecast-grid {
+  border-top-color: var(--s9-border) !important;
+}
+
+body.theme-section9-pro .loading-placeholder,
+body.theme-section9-pro .no-data {
+  color: var(--s9-ink-muted) !important;
+}
+
+/* ============================================================================
+   HIGH-DENSITY OPERATIONAL COCKPIT (Compact Typography & Spacing)
+   ============================================================================ */
+
+/* Compact Sidebar & Main Shell */
+body.theme-section9-pro {
+  --sidebar-width: 214px;
+  --header-height: 46px;
+}
+
+body.theme-section9-pro .sidebar-header {
+  min-height: 46px !important;
+  padding: 0.4rem 0.75rem !important;
+}
+
+body.theme-section9-pro .sidebar-logo img {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+body.theme-section9-pro .sidebar-logo-text {
+  font-size: 0.88rem !important;
+}
+
+body.theme-section9-pro .sidebar-nav {
+  padding: 0.45rem 0.5rem !important;
+}
+
+body.theme-section9-pro .nav-section {
+  margin-bottom: 0.45rem !important;
+}
+
+body.theme-section9-pro .nav-section-title {
+  font-size: 11px !important;
+  padding: 2px 8px !important;
+  margin-bottom: 2px !important;
+}
+
+body.theme-section9-pro .nav-link {
+  padding: 4px 8px !important;
+  font-size: 12.5px !important;
+  line-height: 1.3 !important;
+  gap: 7px !important;
+}
+
+body.theme-section9-pro .nav-link i {
+  font-size: 15px !important;
+}
+
+body.theme-section9-pro .nav-badge {
+  font-size: 11px !important;
+  padding: 0 5px !important;
+  line-height: 1.35 !important;
+}
+
+/* Compact Topbar, Status Bar & Quick Links */
+body.theme-section9-pro .content-header,
+body.theme-section9-pro .main-header {
+  min-height: 46px !important;
+  height: 46px !important;
+  padding: 0 12px !important;
+}
+
+body.theme-section9-pro .header-toggle {
+  width: 30px !important;
+  height: 30px !important;
+  gap: 4px !important;
+  margin-right: 0.6rem !important;
+}
+
+body.theme-section9-pro .header-title {
+  font-size: 15px !important;
+}
+
+body.theme-section9-pro .status-bar,
+body.theme-section9-pro .system-status-bar {
+  padding: 3px 12px !important;
+  font-size: 11px !important;
+  line-height: 1.3 !important;
+}
+
+body.theme-section9-pro .links-bar,
+body.theme-section9-pro .quick-links-bar {
+  padding: 4px 12px !important;
+  gap: 6px !important;
+}
+
+body.theme-section9-pro .service-link,
+body.theme-section9-pro .ext-link,
+body.theme-section9-pro .quick-link {
+  padding: 2px 8px !important;
+  font-size: 11.5px !important;
+}
+
+body.theme-section9-pro .cyber-btn,
+body.theme-section9-pro .btn,
+body.theme-section9-pro button.action-btn {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  line-height: 1.3 !important;
+}
+
+body.theme-section9-pro .mode-toggle-btn {
+  width: 30px !important;
+  height: 30px !important;
+  font-size: 13px !important;
+}
+
+body.theme-section9-pro .content-body {
+  padding: 10px 14px 24px !important;
+}
+
+/* Compact Overview Dashboard */
+body.theme-section9-pro .overview-dashboard {
+  gap: 0.7rem !important;
+  padding: 0.25rem !important;
+}
+
+body.theme-section9-pro .overview-dashboard .panel {
+  padding: 0.7rem 0.9rem !important;
+}
+
+body.theme-section9-pro .overview-header {
+  padding: 0.45rem 0.85rem !important;
+}
+
+body.theme-section9-pro .overview-title {
+  font-size: 1rem !important;
+  gap: 0.4rem !important;
+}
+
+body.theme-section9-pro .overview-header-actions {
+  font-size: 0.78rem !important;
+  gap: 0.8rem !important;
+}
+
+body.theme-section9-pro .overview-cluster-select {
+  padding: 0.15rem 0.5rem !important;
+  font-size: 0.78rem !important;
+}
+
+body.theme-section9-pro .overview-cluster-select select {
+  padding: 1px 4px !important;
+  font-size: 0.78rem !important;
+}
+
+body.theme-section9-pro .overview-refresh-btn {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+body.theme-section9-pro .overview-main-status {
+  font-size: 0.92rem !important;
+  padding: 0.5rem 0.9rem !important;
+}
+
+body.theme-section9-pro .zone-title {
+  margin: 0.5rem 0 0.25rem 0 !important;
+  padding: 0.35rem 0.75rem !important;
+  font-size: 0.78rem !important;
+  letter-spacing: 1.1px !important;
+}
+
+body.theme-section9-pro .overview-grid {
+  gap: 0.75rem !important;
+}
+
+body.theme-section9-pro .overview-card h3 {
+  font-size: 0.88rem !important;
+  margin: 0 0 0.55rem 0 !important;
+  padding-bottom: 0.3rem !important;
+}
+
+/* Compact Applications Health & Weather Gauges */
+body.theme-section9-pro .argocd-health-summary {
+  padding: 0.6rem 0.75rem !important;
+}
+
+body.theme-section9-pro .argocd-health-header {
+  font-size: 11px !important;
+  margin-bottom: 0.35rem !important;
+}
+
+body.theme-section9-pro .argocd-health-grid {
+  gap: 0.3rem 0.6rem !important;
+}
+
+body.theme-section9-pro .argocd-health-item {
+  font-size: 0.78rem !important;
+  padding: 0.2rem 0.35rem !important;
+  margin: 0 !important;
+}
+
+body.theme-section9-pro .weather-content {
+  gap: 0.85rem !important;
+}
+
+body.theme-section9-pro .weather-graphic {
+  min-width: 82px !important;
+}
+
+body.theme-section9-pro #overview-weather-img {
+  width: 54px !important;
+  height: 54px !important;
+}
+
+body.theme-section9-pro .weather-title {
+  font-size: 1.05rem !important;
+  margin-top: 0.25rem !important;
+}
+
+body.theme-section9-pro .weather-stats {
+  gap: 0.25rem !important;
+  font-size: 0.82rem !important;
+}
+
+body.theme-section9-pro .detailed-resources-grid {
+  gap: 0.7rem !important;
+  margin-top: 0.45rem !important;
+}
+
+body.theme-section9-pro .resource-gauge-block {
+  padding: 0.55rem 0.7rem !important;
+}
+
+body.theme-section9-pro .resource-gauge-block .resource-title {
+  font-size: 0.82rem !important;
+  margin-bottom: 0.4rem !important;
+}
+
+body.theme-section9-pro .gauge-container {
+  width: 112px !important;
+  height: 112px !important;
+  margin-bottom: 0.6rem !important;
+}
+
+body.theme-section9-pro .legend-item {
+  font-size: 11.5px !important;
+  margin-bottom: 0.18rem !important;
+}
+
+/* Compact FinOps, Security & Pipelines */
+body.theme-section9-pro .cost-header {
+  margin-bottom: 0.45rem !important;
+}
+
+body.theme-section9-pro .cost-label,
+body.theme-section9-pro .cost-estimate-basis {
+  font-size: 11.5px !important;
+}
+
+body.theme-section9-pro .cost-value {
+  font-size: 1.2rem !important;
+}
+
+body.theme-section9-pro .cost-chart-container {
+  height: 135px !important;
+}
+
+body.theme-section9-pro .namespace-chart-container {
+  height: 360px !important;
+}
+
+body.theme-section9-pro .security-score-gauge {
+  margin-bottom: 0.65rem !important;
+}
+
+body.theme-section9-pro .security-score-value {
+  font-size: 2rem !important;
+}
+
+body.theme-section9-pro .security-details {
+  gap: 0.35rem !important;
+  margin-bottom: 0.65rem !important;
+}
+
+body.theme-section9-pro .security-detail-row {
+  padding: 0.32rem 0.6rem !important;
+  font-size: 0.8rem !important;
+}
+
+body.theme-section9-pro .security-formula {
+  padding: 0.5rem 0.65rem !important;
+  font-size: 11.5px !important;
+}
+
+body.theme-section9-pro .pipelines-summary-container {
+  gap: 0.4rem !important;
+}
+
+body.theme-section9-pro .pipeline-repo-line {
+  padding: 0.42rem 0.65rem !important;
+  margin-bottom: 0.35rem !important;
+}
+
+body.theme-section9-pro .pipeline-repo-name {
+  font-size: 0.8rem !important;
+}
+
+/* Compact Tables, Stat Cards, ArgoCD & Applications 360° */
+body.theme-section9-pro table th,
+body.theme-section9-pro .issues-table th {
+  padding: 6px 8px !important;
+  font-size: 11px !important;
+}
+
+body.theme-section9-pro table td,
+body.theme-section9-pro .issues-table td {
+  padding: 5px 8px !important;
+  font-size: 12.5px !important;
+}
+
+body.theme-section9-pro .stat-box,
+body.theme-section9-pro .metric-box,
+body.theme-section9-pro .metric-card,
+body.theme-section9-pro .node-card,
+body.theme-section9-pro .pod-card {
+  padding: 0.65rem 0.8rem !important;
+}
+
+body.theme-section9-pro .stat-value,
+body.theme-section9-pro .metric-value,
+body.theme-section9-pro .kpi-num {
+  font-size: 1.35rem !important;
+}
+
+body.theme-section9-pro .argocd-controls-bar {
+  padding: 0.6rem 0.8rem !important;
+  margin-bottom: 0.85rem !important;
+  gap: 0.5rem !important;
+}
+
+body.theme-section9-pro .argocd-grid {
+  gap: 0.8rem !important;
+  margin-top: 0.8rem !important;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)) !important;
+}
+
+body.theme-section9-pro .argocd-card {
+  padding: 0.8rem 0.95rem !important;
+}
+
+body.theme-section9-pro .argocd-card-title {
+  font-size: 0.96rem !important;
+}
+
+body.theme-section9-pro .argocd-card-desc {
+  font-size: 0.78rem !important;
+  margin-bottom: 0.65rem !important;
+}
+
+body.theme-section9-pro .applications-container .stats-grid {
+  gap: 0.6rem !important;
+  margin-bottom: 0.85rem !important;
+}
+
+body.theme-section9-pro .applications-container .stat-card {
+  padding: 0.6rem 0.8rem !important;
+}
+
+body.theme-section9-pro .applications-container .stat-card .value {
+  font-size: 1.35rem !important;
+}
+
+body.theme-section9-pro .applications-container .apps-grid {
+  gap: 0.75rem !important;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)) !important;
 }

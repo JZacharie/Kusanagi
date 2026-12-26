@@ -140,6 +140,11 @@ const ThemeManager = {
         // Update switcher UI if it exists
         const display = document.getElementById('active-theme-name');
         if (display) display.textContent = theme.name;
+
+        // Notify theme-aware charts and widgets
+        window.dispatchEvent(new CustomEvent('kusanagi:theme-changed', {
+            detail: { key, mode: theme.mode }
+        }));
     },
 
     renderSwitcher() {

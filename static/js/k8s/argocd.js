@@ -258,6 +258,10 @@ const K8sArgo = {
         const remReqs = Math.max(0, safeCap - requests);
         const remLim = Math.max(0, safeCap - limits);
 
+        const trackColor = document.documentElement.getAttribute('data-theme') === 'light'
+            ? '#E8E0D5'
+            : '#1a202c';
+
         try {
             this.charts[canvasId] = new Chart(ctx, {
                 type: 'doughnut',
@@ -266,7 +270,7 @@ const K8sArgo = {
                         {
                             // Outer ring: Limits
                             data: [limits, remLim],
-                            backgroundColor: ['#319795', '#1a202c'],
+                            backgroundColor: ['#319795', trackColor],
                             borderWidth: 0,
                             circumference: 360,
                             radius: '100%',
@@ -275,7 +279,7 @@ const K8sArgo = {
                         {
                             // Middle ring: Requests
                             data: [requests, remReqs],
-                            backgroundColor: ['#48bb78', '#1a202c'],
+                            backgroundColor: ['#48bb78', trackColor],
                             borderWidth: 0,
                             circumference: 360,
                             radius: '78%',
@@ -284,7 +288,7 @@ const K8sArgo = {
                         {
                             // Inner ring: Usage
                             data: [usage, remUsage],
-                            backgroundColor: ['#d53f8c', '#1a202c'],
+                            backgroundColor: ['#d53f8c', trackColor],
                             borderWidth: 0,
                             circumference: 360,
                             radius: '56%',
