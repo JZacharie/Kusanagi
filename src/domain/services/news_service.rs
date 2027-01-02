@@ -10,7 +10,31 @@ use std::sync::Arc;
 use tokio::sync::Semaphore;
 
 const CACHE_PREFIX: &str = "news/";
+const LONG_TAIL_PREFIX: &str = "news/long-tail/";
 const CACHE_DAYS: i64 = 7;
+const TECH_BLOG_RETENTION_DAYS: i64 = 30;
+const LOW_FREQ_TECH_RETENTION_DAYS: i64 = 90;
+
+pub fn retention_days_for_source(source: &str) -> i64 {
+    match source {
+        "fluxcd" => LOW_FREQ_TECH_RETENTION_DAYS,
+        "aws" | "aws-new" | "gcp" | "azure" | "kubernetes" | "rust" | "inside-rust" | "twir"
+        | "cncf" | "stepsecurity" | "silicon" => TECH_BLOG_RETENTION_DAYS,
+        _ => CACHE_DAYS,
+    }
+}
+
+fn should_retain_news_item(item: &Value, now: DateTime<Utc>) -> bool {
+    let source = item["source"].as_str().unwrap_or("");
+    let max_days = retention_days_for_source(source);
+    if let Some(published_at_str) = item["published_at"].as_str() {
+        if let Ok(published_at) = DateTime::parse_from_rfc3339(published_at_str) {
+            let age = now.signed_duration_since(published_at.with_timezone(&Utc));
+            return age < Duration::days(max_days);
+        }
+    }
+    true
+}
 use crate::infrastructure::s3_utils::configure_insecure_s3;
 
 use std::collections::hash_map::DefaultHasher;
@@ -131,22 +155,9 @@ async fn fetch_fresh_news() -> Result<Value, String> {
     // Deduplicate items across sources/refreshes (#230)
     all_news = deduplicate_news_items(all_news);
 
-    // Filter news older than CACHE_DAYS (7 days)
+    // Filter news older than each source's retention window (7d default, 30d cloud/tech, 90d fluxcd)
     let now = Utc::now();
-    all_news.retain(|item| {
-        if let Some(published_at_str) = item["published_at"].as_str() {
-            if let Ok(published_at) = DateTime::parse_from_rfc3339(published_at_str) {
-                let age = now.signed_duration_since(published_at.with_timezone(&Utc));
-                return age < Duration::days(CACHE_DAYS);
-            }
-        }
-        // Keep items without date or with invalid date to avoid empty feed,
-        // but ideally everything should have a date.
-        // For now, let's keep them and assume they are recent enough if fetch succeeded.
-        // Actually, let's be strict if we can, but fallback to keeping if parsing fails?
-        // Let's keep them if we can't parse, just in case.
-        true
-    });
+    all_news.retain(|item| should_retain_news_item(item, now));
 
     // Sort by date descending
     all_news.sort_by(|a, b| {
@@ -226,13 +237,19 @@ async fn store_individual_news_item(
 
     let dt = DateTime::parse_from_rfc3339(published_at)
         .map_err(|e| format!("Invalid date format: {}", e))?;
-    let day = dt.format("%Y-%m-%d").to_string();
+    let age = Utc::now().signed_duration_since(dt.with_timezone(&Utc));
+    let source = item["source"].as_str().unwrap_or("unknown");
 
     let mut hasher = DefaultHasher::new();
     url.hash(&mut hasher);
     let url_hash = hasher.finish();
 
-    let key = format!("{}{}/{:x}.json", CACHE_PREFIX, day, url_hash);
+    let key = if age < Duration::days(CACHE_DAYS) {
+        let day = dt.format("%Y-%m-%d").to_string();
+        format!("{}{}/{:x}.json", CACHE_PREFIX, day, url_hash)
+    } else {
+        format!("{}{}/{:x}.json", LONG_TAIL_PREFIX, source, url_hash)
+    };
 
     let data = json!({
         "item": item,
@@ -269,10 +286,15 @@ async fn get_aggregated_news() -> Result<Value, String> {
     let s3_client = create_s3_client().await?;
     let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| "kusanagi-news".to_string());
 
-    for i in 0..CACHE_DAYS {
-        let day = (now - Duration::days(i)).format("%Y-%m-%d").to_string();
-        let prefix = format!("{}{}/", CACHE_PREFIX, day);
+    let mut prefixes: Vec<String> = (0..CACHE_DAYS)
+        .map(|i| {
+            let day = (now - Duration::days(i)).format("%Y-%m-%d").to_string();
+            format!("{}{}/", CACHE_PREFIX, day)
+        })
+        .collect();
+    prefixes.push(LONG_TAIL_PREFIX.to_string());
 
+    for prefix in prefixes {
         let list_future = s3_client
             .list_objects_v2()
             .bucket(&bucket)
@@ -319,6 +341,9 @@ async fn get_aggregated_news() -> Result<Value, String> {
             }
         }
     }
+
+    // Drop expired long-tail items past their per-source retention window
+    all_items.retain(|item| should_retain_news_item(item, now));
 
     // Deduplicate items across daily S3 caches (#230)
     let before_dedup = all_items.len();
@@ -657,7 +682,7 @@ const RSS_SOURCES: &[RssSourceSpec] = &[
         icon: "📻",
     },
     RssSourceSpec {
-        health_key: "figaro",
+        health_key: "lefigaro",
         source_name: "lefigaro",
         url: "https://www.lefigaro.fr/rss/figaro_actualites.xml",
         icon: "🗞️",
@@ -685,13 +710,13 @@ const RSS_SOURCES: &[RssSourceSpec] = &[
     RssSourceSpec {
         health_key: "aws-new",
         source_name: "aws-new",
-        url: "https://aws.amazon.com/new/feed/",
+        url: "https://aws.amazon.com/about-aws/whats-new/recent/feed/",
         icon: "🆕",
     },
     RssSourceSpec {
         health_key: "gcp",
         source_name: "gcp",
-        url: "https://blog.google/products/google-cloud/rss/",
+        url: "https://blog.google/innovation-and-ai/infrastructure-and-cloud/google-cloud/rss/",
         icon: "☁️",
     },
     RssSourceSpec {
@@ -760,7 +785,7 @@ const RSS_SOURCES: &[RssSourceSpec] = &[
     RssSourceSpec {
         health_key: "grandlyon",
         source_name: "grandlyon",
-        url: "https://www.grandlyon.com/flux-rss",
+        url: "https://www.grandlyon.com/actualites.xml",
         icon: "🏢",
     },
 ];
@@ -1568,7 +1593,7 @@ const KNOWN_SOURCES: &[&str] = &[
     "zdnet",
     "lemonde",
     "franceinfo",
-    "figaro",
+    "lefigaro",
     "liberation",
     "aws",
     "aws-new",
@@ -2225,5 +2250,34 @@ mod tests {
         let empty = health["empty_sources"].as_array().unwrap();
         assert!(empty.iter().any(|v| v == "lemagit"));
         assert!(!empty.iter().any(|v| v == "korben"));
+    }
+
+    #[test]
+    fn retention_days_extends_low_frequency_tech_sources() {
+        assert_eq!(retention_days_for_source("lemonde"), 7);
+        assert_eq!(retention_days_for_source("gcp"), 30);
+        assert_eq!(retention_days_for_source("azure"), 30);
+        assert_eq!(retention_days_for_source("rust"), 30);
+        assert_eq!(retention_days_for_source("inside-rust"), 30);
+        assert_eq!(retention_days_for_source("fluxcd"), 90);
+
+        let now = DateTime::parse_from_rfc3339("2027-01-02T08:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let gcp_item = json!({
+            "source": "gcp",
+            "published_at": "2026-12-22T16:00:00Z"
+        });
+        let flux_item = json!({
+            "source": "fluxcd",
+            "published_at": "2026-10-26T11:00:00Z"
+        });
+        let lemonde_old = json!({
+            "source": "lemonde",
+            "published_at": "2026-12-22T16:00:00Z"
+        });
+        assert!(should_retain_news_item(&gcp_item, now));
+        assert!(should_retain_news_item(&flux_item, now));
+        assert!(!should_retain_news_item(&lemonde_old, now));
     }
 }
